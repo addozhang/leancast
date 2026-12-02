@@ -29,6 +29,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import io.leancast.domain.cast.OsdFormatter
+import io.leancast.domain.cast.PlaybackErrorClassifier
 import io.leancast.domain.cast.TransportState
 import io.leancast.domain.update.UpdateCheckThrottle
 import io.leancast.domain.update.UpdateManifest
@@ -728,7 +729,7 @@ class MainActivity : AppCompatActivity() {
                 styleStatusBox("error", "#73450A0A", "#66F87171", "#FECACA", showAlert = true)
                 statusHeaderLabel.text = getString(R.string.error_playback_title, lastError)
                 statusHeaderMeta.visibility = View.GONE
-                statusBodyText.text = getString(R.string.error_playback_desc)
+                statusBodyText.text = getString(errorDescriptionRes(lastError))
                 statusBodyText.setTextColor(Color.parseColor("#CCFECACA"))
             }
             else -> {
@@ -841,6 +842,26 @@ class MainActivity : AppCompatActivity() {
         badgeText.setTextColor(Color.parseColor(textHex))
         badgeText.text = label
     }
+
+    private fun errorDescriptionRes(errorCode: String): Int =
+        when (PlaybackErrorClassifier.kindOf(errorCode)) {
+            PlaybackErrorClassifier.Kind.HTTP -> R.string.error_playback_desc_http
+            PlaybackErrorClassifier.Kind.TLS_CERT -> R.string.error_playback_desc_tls_cert
+            PlaybackErrorClassifier.Kind.TLS -> R.string.error_playback_desc_tls
+            PlaybackErrorClassifier.Kind.TIMEOUT -> R.string.error_playback_desc_timeout
+            PlaybackErrorClassifier.Kind.DNS -> R.string.error_playback_desc_dns
+            PlaybackErrorClassifier.Kind.CONN_REFUSED,
+            PlaybackErrorClassifier.Kind.UNREACHABLE,
+            -> R.string.error_playback_desc_unreachable
+            PlaybackErrorClassifier.Kind.CONN_RESET -> R.string.error_playback_desc_conn_reset
+            PlaybackErrorClassifier.Kind.CODEC -> R.string.error_playback_desc_codec
+            PlaybackErrorClassifier.Kind.FORMAT -> R.string.error_playback_desc_format
+            PlaybackErrorClassifier.Kind.BAD_URL,
+            PlaybackErrorClassifier.Kind.CLEARTEXT,
+            PlaybackErrorClassifier.Kind.NETWORK,
+            PlaybackErrorClassifier.Kind.OTHER,
+            -> R.string.error_playback_desc
+        }
 
     private fun styleStatusBox(
         key: String,

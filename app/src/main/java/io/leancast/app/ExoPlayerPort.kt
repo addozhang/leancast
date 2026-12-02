@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.leancast.domain.cast.CastSession
 import io.leancast.domain.cast.MediaHttpHeaders
+import io.leancast.domain.cast.PlaybackErrorClassifier
 import io.leancast.domain.cast.PlayerPort
 import io.leancast.domain.upnp.MimeInference
 
@@ -211,17 +212,14 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
 
     private fun summarizeError(error: PlaybackException): String {
         val httpCause = generateSequence(error.cause) { it.cause }
+            .take(16)
             .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
             .firstOrNull()
-        return when {
-            httpCause != null -> "HTTP ${httpCause.responseCode}"
-            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "NETWORK"
-            error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
-                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "CODEC"
-            else -> error.errorCodeName.removePrefix("ERROR_CODE_")
-        }
+        return PlaybackErrorClassifier.classify(
+            httpStatusCode = httpCause?.responseCode,
+            errorCodeName = error.errorCodeName,
+            cause = error.cause,
+        ).code
     }
 
     companion object {

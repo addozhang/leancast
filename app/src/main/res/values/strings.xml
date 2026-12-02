@@ -23,6 +23,15 @@
     <string name="meta_spec_summary">DLNA / UPnP AV · 4K HW Decode</string>
     <string name="error_playback_title">Unable to load stream (%1$s)</string>
     <string name="error_playback_desc">The stream host rejected or failed direct TV playback. Retry from your phone or switch quality.</string>
+    <string name="error_playback_desc_http">The stream server rejected direct TV access. Retry from your phone or switch quality.</string>
+    <string name="error_playback_desc_tls_cert">HTTPS certificate validation failed (outdated TV root certificates or invalid host certificate).</string>
+    <string name="error_playback_desc_tls">HTTPS TLS handshake failed with the stream host. Try switching quality or source.</string>
+    <string name="error_playback_desc_timeout">Timed out connecting to or reading the stream. Retry from your phone or switch source.</string>
+    <string name="error_playback_desc_dns">Unable to resolve the stream hostname. Check TV network or DNS settings.</string>
+    <string name="error_playback_desc_unreachable">TV could not reach the stream host. Ensure phone and TV are on the same LAN.</string>
+    <string name="error_playback_desc_conn_reset">The stream host dropped the connection. Retry from your phone or switch quality.</string>
+    <string name="error_playback_desc_codec">TV hardware decoder could not decode this stream. Try switching quality or source.</string>
+    <string name="error_playback_desc_format">Unsupported or malformed stream format. Try switching source or quality.</string>
 
     <string name="guide_title">QUICK START</string>
     <string name="guide_step_1">Connect phone &amp; TV to the same Wi-Fi</string>

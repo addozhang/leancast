@@ -23,6 +23,15 @@
     <string name="meta_spec_summary">DLNA / UPnP AV · 4K 硬解</string>
     <string name="error_playback_title">无法加载视频流（%1$s）</string>
     <string name="error_playback_desc">片源拒绝了电视端直接访问或解码失败，请在手机端重试或切换清晰度</string>
+    <string name="error_playback_desc_http">片源服务器拒绝了电视端直接访问，请在手机端重试或切换清晰度</string>
+    <string name="error_playback_desc_tls_cert">HTTPS 证书校验失败（老旧电视缺少根证书或片源证书异常）</string>
+    <string name="error_playback_desc_tls">HTTPS 安全连接握手失败，请尝试切换清晰度或片源</string>
+    <string name="error_playback_desc_timeout">连接或读取片源超时，请在手机端重试或切换片源</string>
+    <string name="error_playback_desc_dns">电视无法解析片源域名，请检查电视网络或 DNS 设置</string>
+    <string name="error_playback_desc_unreachable">电视无法访问该片源地址，请确认手机与电视在同一局域网</string>
+    <string name="error_playback_desc_conn_reset">片源连接被服务器中断，请在手机端重试或切换清晰度</string>
+    <string name="error_playback_desc_codec">当前电视硬件解码不支持该视频编码，请尝试切换清晰度或片源</string>
+    <string name="error_playback_desc_format">无法识别或解析该视频流格式，请尝试切换片源或清晰度</string>
 
     <string name="guide_title">快速投屏</string>
     <string name="guide_step_1">手机与电视连接同一 Wi-Fi</string>
