@@ -69,6 +69,8 @@ class CastSession(
         private set
     @Volatile var currentUri: String? = null
         private set
+    @Volatile var currentSenderHost: String? = null
+        private set
     @Volatile var currentTitle: String? = null
         private set
     @Volatile var currentMetaData: String? = null
@@ -116,13 +118,17 @@ class CastSession(
     }
 
     /** SetAVTransportURI: stop anything playing, store the new item. Null URI clears. */
-    fun setUri(uri: String?, metaData: String?) {
+    @JvmOverloads
+    fun setUri(uri: String?, metaData: String?, senderHost: String? = null) {
         val next = synchronized(lock) {
             if (state != TransportState.NO_MEDIA_PRESENT && state != TransportState.STOPPED) {
                 port.stop()
             }
             generation++
-            currentUri = uri?.trim()?.takeIf { it.isNotEmpty() }
+            val normalizedSender = LoopbackUriRewriter.normalizeSenderHost(senderHost)
+            val resolvedUri = LoopbackUriRewriter.rewrite(uri, normalizedSender)?.takeIf { it.isNotEmpty() }
+            currentUri = resolvedUri
+            currentSenderHost = resolvedUri?.let { normalizedSender }
             currentMetaData = currentUri?.let { metaData }
             currentTitle = currentMetaData?.let { DidlParser.extractTitle(it) }
             lastError = null

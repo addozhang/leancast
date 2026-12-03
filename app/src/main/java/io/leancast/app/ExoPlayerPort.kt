@@ -1,18 +1,22 @@
 package io.leancast.app
 
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.leancast.domain.cast.CastSession
+import io.leancast.domain.cast.LoopbackUriRewriter
 import io.leancast.domain.cast.MediaHttpHeaders
 import io.leancast.domain.cast.PlaybackErrorClassifier
 import io.leancast.domain.cast.PlayerPort
@@ -166,16 +170,27 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
 
     /**
      * CN video CDNs frequently filter non-browser user agents and redirect
-     * across protocols; wire both into the HTTP stack (see MediaHttpHeaders).
+     * across protocols; wire both into the HTTP stack (see MediaHttpHeaders),
+     * and rewrite any loopback sub-request URLs (e.g. HLS segments/keys inside
+     * a phone-proxied m3u8) to the active cast sender's LAN IP.
      */
-    private fun dataSources(): DefaultDataSource.Factory {
+    private fun dataSources(): DataSource.Factory {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(MediaHttpHeaders.USER_AGENT)
             .setDefaultRequestProperties(mapOf("Accept" to "*/*"))
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
             .setReadTimeoutMs(READ_TIMEOUT_MS)
-        return DefaultDataSource.Factory(context, http)
+        val base = DefaultDataSource.Factory(context, http)
+        return ResolvingDataSource.Factory(base) { dataSpec ->
+            val raw = dataSpec.uri.toString()
+            val rewritten = LoopbackUriRewriter.rewrite(raw, session?.currentSenderHost)
+            if (rewritten != null && rewritten != raw) {
+                dataSpec.withUri(Uri.parse(rewritten))
+            } else {
+                dataSpec
+            }
+        }
     }
 
     private fun buildPlayer(): ExoPlayer {

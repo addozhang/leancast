@@ -132,7 +132,8 @@ class ControlServer(
             }
             val body = readBody(input, bodyLength)
 
-            val response = dispatch(method, path, headers, body)
+            val senderHost = client.inetAddress?.hostAddress
+            val response = dispatch(method, path, headers, body, senderHost)
             Log.i(
                 TAG,
                 "$method $path -> ${response.status.code}${response.logDetail?.let { " $it" } ?: ""}",
@@ -155,7 +156,13 @@ class ControlServer(
         val afterSend: (() -> Unit)? = null,
     )
 
-    private fun dispatch(method: String, path: String, headers: Map<String, String>, body: String): Response =
+    private fun dispatch(
+        method: String,
+        path: String,
+        headers: Map<String, String>,
+        body: String,
+        senderHost: String?,
+    ): Response =
         when {
             method == "GET" || method == "HEAD" -> when {
                 path == "" || path == "/desc.xml" ->
@@ -165,16 +172,16 @@ class ControlServer(
                 path == "/scpd/cmn.xml" -> Response(Status.OK, XML, deviceDoc().scpdCmn().toByteArray())
                 else -> Response(Status.NOT_FOUND, TEXT, ByteArray(0))
             }
-            method == "POST" && path.startsWith("/ctl/") -> serveControl(headers, body)
+            method == "POST" && path.startsWith("/ctl/") -> serveControl(headers, body, senderHost)
             (method == "SUBSCRIBE" || method == "UNSUBSCRIBE") && path.startsWith("/evt/") ->
                 serveEvent(method, path, headers)
             method == "POST" && path.startsWith("/evt/") -> serveEvent("SUBSCRIBE", path, headers)
             else -> Response(Status.METHOD_NOT_ALLOWED, TEXT, ByteArray(0))
         }
 
-    private fun serveControl(headers: Map<String, String>, body: String): Response {
+    private fun serveControl(headers: Map<String, String>, body: String, senderHost: String?): Response {
         val soapAction = headers["soapaction"]
-        val result = router.route(SoapParser.parse(soapAction, body))
+        val result = router.route(SoapParser.parse(soapAction, body), senderHost)
         val action = soapAction?.substringAfterLast('#')?.trim('"')
         // UPnP Device Architecture §3.2.2 specifies HTTP 500 for UPnP SOAP faults
         // (such as UPnP error code 401 Invalid Action); map 401 explicitly rather

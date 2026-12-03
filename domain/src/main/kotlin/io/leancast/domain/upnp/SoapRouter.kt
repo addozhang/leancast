@@ -13,11 +13,12 @@ class SoapRouter(private val session: CastSession) {
 
     data class Result(val httpStatus: Int, val body: String)
 
-    fun route(request: SoapRequest?): Result {
+    @JvmOverloads
+    fun route(request: SoapRequest?, senderHost: String? = null): Result {
         if (request == null) return Result(400, SoapResponses.fault(402, "Invalid Args"))
         val (service, action, args) = request
         return when (service) {
-            UpnpService.AVT -> routeAvt(action, args)
+            UpnpService.AVT -> routeAvt(action, args, senderHost)
             UpnpService.RCS -> routeRcs(action, args)
             UpnpService.CM -> routeCm(action, args)
         }
@@ -28,9 +29,9 @@ class SoapRouter(private val session: CastSession) {
 
     private fun invalidAction() = Result(401, SoapResponses.fault(401, "Invalid Action"))
 
-    private fun routeAvt(action: String, args: Map<String, String>): Result = when (action) {
+    private fun routeAvt(action: String, args: Map<String, String>, senderHost: String?): Result = when (action) {
         "SetAVTransportURI" -> {
-            session.setUri(args["CurrentURI"], args["CurrentURIMetaData"])
+            session.setUri(args["CurrentURI"], args["CurrentURIMetaData"], senderHost)
             // Many CN senders (e.g. bilibili) never send Play: they set the URI
             // and poll state. Auto-start so they see TRANSITIONING/PLAYING.
             if (session.currentUri != null) session.play()
