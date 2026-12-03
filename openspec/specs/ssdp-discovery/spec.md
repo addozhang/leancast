@@ -37,14 +37,14 @@ The discovery layer SHALL send unicast `HTTP/1.1 200 OK` responses to M-SEARCHes
 - **THEN** no response is produced
 
 ### Requirement: Respect MX response delay bound
-For an M-SEARCH with `MX` seconds, the discovery layer SHALL compute a per-response delay uniformly distributed in `[0, min(MX, 5)]` seconds; if `MX` is absent or unparseable it SHALL default to `1`.
+For an M-SEARCH with `MX` seconds, the discovery layer SHALL compute a per-response delay uniformly distributed in `[0, min(MX, 1)]` seconds (always strictly within UPnP's `[0, MX]` bound while replying fast enough for short-window mobile scanners); if `MX` is absent or unparseable it SHALL default to `1`.
 
 #### Scenario: MX honored and capped
-- **WHEN** delays are computed for `MX=2`, `MX=10`, and a message without `MX`
-- **THEN** every delay for `MX=2` lies in `[0, 2]`, every delay for `MX=10` lies in `[0, 5]`, and the missing-`MX` delay lies in `[0, 1]`
+- **WHEN** delays are computed for `MX=0`, `MX=2`, `MX=10`, and a message without `MX`
+- **THEN** `MX=0` yields `0`, and every delay for `MX=2`, `MX=10`, and missing `MX` lies in `[0, 1]` seconds
 
 ### Requirement: Advertise aliveness on startup
-The discovery layer SHALL multicast `NOTIFY ssdp:alive` messages for the root device and every advertised service on startup and periodically (max-age/2 + jitter), each containing `NT`, `NTS: ssdp:alive`, `USN`, `LOCATION`, `CACHE-CONTROL`, and `SERVER` headers.
+The discovery layer SHALL multicast `NOTIFY ssdp:alive` messages for the root device (`upnp:rootdevice`), bare device UDN (`uuid:<id>`), device type (`MediaRenderer:1`), and every advertised service on startup and periodically (capped at 60 s), each containing `NT`, `NTS: ssdp:alive`, `USN`, `LOCATION`, `CACHE-CONTROL`, and `SERVER` headers.
 
 #### Scenario: Alive advertisement content
 - **WHEN** the alive set for a device UUID is rendered

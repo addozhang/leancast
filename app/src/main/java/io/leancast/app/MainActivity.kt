@@ -843,8 +843,11 @@ class MainActivity : AppCompatActivity() {
         badgeText.text = label
     }
 
-    private fun errorDescriptionRes(errorCode: String): Int =
-        when (PlaybackErrorClassifier.kindOf(errorCode)) {
+    private fun errorDescriptionRes(errorCode: String): Int {
+        if (PlaybackErrorClassifier.isLoopbackError(errorCode)) {
+            return R.string.error_playback_desc_loopback
+        }
+        return when (PlaybackErrorClassifier.kindOf(errorCode)) {
             PlaybackErrorClassifier.Kind.HTTP -> R.string.error_playback_desc_http
             PlaybackErrorClassifier.Kind.TLS_CERT -> R.string.error_playback_desc_tls_cert
             PlaybackErrorClassifier.Kind.TLS -> R.string.error_playback_desc_tls
@@ -862,6 +865,7 @@ class MainActivity : AppCompatActivity() {
             PlaybackErrorClassifier.Kind.OTHER,
             -> R.string.error_playback_desc
         }
+    }
 
     private fun styleStatusBox(
         key: String,

@@ -1,6 +1,9 @@
 package io.leancast.domain.cast
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.EOFException
 import java.io.IOException
@@ -128,14 +131,89 @@ class PlaybackErrorClassifierTest {
     }
 
     @Test
-    fun `ConnectException classifies as CONN_REFUSED rather than CONN_RESET`() {
+    fun `ConnectException classifies as CONN_REFUSED with sanitized endpoint`() {
         val result = PlaybackErrorClassifier.classify(
             httpStatusCode = null,
             errorCodeName = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
             cause = ConnectException("Failed to connect to /192.168.1.20:8080"),
         )
         assertEquals(PlaybackErrorClassifier.Kind.CONN_REFUSED, result.kind)
-        assertEquals("CONN_REFUSED", result.code)
+        assertEquals("CONN_REFUSED · 192.168.1.20:8080", result.code)
+        assertEquals("192.168.1.20:8080", result.endpoint)
+        assertFalse(result.isLoopback)
+        assertEquals(PlaybackErrorClassifier.Kind.CONN_REFUSED, PlaybackErrorClassifier.kindOf(result.code))
+        assertFalse(PlaybackErrorClassifier.isLoopbackError(result.code))
+    }
+
+    @Test
+    fun `ConnectException parses Android paren-port format and falls back to sanitized URI host`() {
+        val androidMsg = PlaybackErrorClassifier.classify(
+            httpStatusCode = null,
+            errorCodeName = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
+            cause = ConnectException("failed to connect to /127.0.0.1 (port 8989) from /127.0.0.1 (port 54321) after 8000ms: ECONNREFUSED"),
+            uri = "http://user:secret@127.0.0.1:8989/private/path.m3u8?token=xyz",
+        )
+        assertEquals("CONN_REFUSED · 127.0.0.1:8989", androidMsg.code)
+        assertTrue(androidMsg.isLoopback)
+        assertTrue(PlaybackErrorClassifier.isLoopbackError(androidMsg.code))
+
+        val uriFallback = PlaybackErrorClassifier.classify(
+            httpStatusCode = null,
+            errorCodeName = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
+            cause = ConnectException("Connection refused"),
+            uri = "http://user:pass@192.168.1.55:9090/secret/video.m3u8?auth=123",
+        )
+        assertEquals("CONN_REFUSED · 192.168.1.55:9090", uriFallback.code)
+        assertFalse(uriFallback.code.contains("secret"))
+        assertFalse(uriFallback.code.contains("auth"))
+        assertFalse(uriFallback.code.contains("pass"))
+        val resolvedLoopback = PlaybackErrorClassifier.classify(
+            httpStatusCode = null,
+            errorCodeName = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
+            cause = ConnectException("failed to connect to blocked.example.com/127.0.0.1 (port 443) from /192.168.1.8 (port 50000)"),
+            uri = "https://blocked.example.com/v.m3u8",
+        )
+        assertEquals("CONN_REFUSED · 127.0.0.1:443", resolvedLoopback.code)
+        assertTrue(resolvedLoopback.isLoopback)
+    }
+
+    @Test
+    fun `retryDelayMs retries non-loopback CONN_REFUSED twice and skips loopback or other kinds`() {
+        val lanRefused = PlaybackErrorClassifier.classify(
+            httpStatusCode = null,
+            errorCodeName = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
+            cause = ConnectException("Failed to connect to /192.168.1.20:8080"),
+        )
+        assertEquals(400L, PlaybackErrorClassifier.retryDelayMs(lanRefused, 0))
+        assertEquals(800L, PlaybackErrorClassifier.retryDelayMs(lanRefused, 1))
+        assertNull(PlaybackErrorClassifier.retryDelayMs(lanRefused, 2))
+
+        val loopbackRefused = PlaybackErrorClassifier.classify(
+            httpStatusCode = null,
+            errorCodeName = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
+            cause = ConnectException("Failed to connect to /127.0.0.1:8989"),
+        )
+        assertNull(PlaybackErrorClassifier.retryDelayMs(loopbackRefused, 0))
+
+        val dnsFailed = PlaybackErrorClassifier.classify(
+            httpStatusCode = null,
+            errorCodeName = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
+            cause = UnknownHostException("bad.example.com"),
+            uri = "https://bad.example.com/v.m3u8",
+        )
+        assertEquals("DNS · bad.example.com", dnsFailed.code)
+        assertNull(PlaybackErrorClassifier.retryDelayMs(dnsFailed, 0))
+    }
+
+    @Test
+    fun `loopback detection covers 127_x localhost ipv6 and wildcard`() {
+        assertTrue(PlaybackErrorClassifier.isLoopbackEndpoint("127.0.0.1:8080"))
+        assertTrue(PlaybackErrorClassifier.isLoopbackEndpoint("127.0.1.1:80"))
+        assertTrue(PlaybackErrorClassifier.isLoopbackEndpoint("localhost:9999"))
+        assertTrue(PlaybackErrorClassifier.isLoopbackEndpoint("[::1]:8080"))
+        assertTrue(PlaybackErrorClassifier.isLoopbackEndpoint("0.0.0.0:8080"))
+        assertFalse(PlaybackErrorClassifier.isLoopbackEndpoint("192.168.1.12:8080"))
+        assertFalse(PlaybackErrorClassifier.isLoopbackEndpoint("cdn.example.com"))
     }
 
     @Test

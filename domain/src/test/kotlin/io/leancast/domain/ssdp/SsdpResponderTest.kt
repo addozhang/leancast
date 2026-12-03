@@ -50,15 +50,25 @@ class SsdpResponderTest {
     }
 
     @Test
-    fun `M-SEARCH ssdp-all yields responses for root device, device type and services`() {
+    fun `M-SEARCH ssdp-all yields responses for root device, bare UDN, device type and services`() {
         val responses = responder.responsesFor(search("ssdp:all"))
-        assertEquals(5, responses.size)
+        assertEquals(6, responses.size)
         val text = responses.asText()
-        assertTrue(text.contains("ST: upnp:rootdevice"))
-        assertTrue(text.contains("ST: urn:schemas-upnp-org:device:MediaRenderer:1"))
-        assertTrue(text.contains("ST: urn:schemas-upnp-org:service:AVTransport:1"))
-        assertTrue(text.contains("ST: urn:schemas-upnp-org:service:RenderingControl:1"))
-        assertTrue(text.contains("ST: urn:schemas-upnp-org:service:ConnectionManager:1"))
+        assertTrue(text.contains("ST: upnp:rootdevice\r\n"))
+        assertTrue(text.contains("ST: uuid:2fac1234-31f8-11b4-a222-08002b34c003\r\n"))
+        assertTrue(text.contains("USN: uuid:2fac1234-31f8-11b4-a222-08002b34c003\r\n"))
+        assertTrue(text.contains("ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n"))
+        assertTrue(text.contains("ST: urn:schemas-upnp-org:service:AVTransport:1\r\n"))
+        assertTrue(text.contains("ST: urn:schemas-upnp-org:service:RenderingControl:1\r\n"))
+        assertTrue(text.contains("ST: urn:schemas-upnp-org:service:ConnectionManager:1\r\n"))
+    }
+
+    @Test
+    fun `M-SEARCH matches search target case-insensitively`() {
+        val responses = responder.responsesFor(search("URN:SCHEMAS-UPNP-ORG:SERVICE:AVTRANSPORT:1"))
+        assertEquals(1, responses.size)
+        val text = responses.single().decodeToString()
+        assertTrue(text.contains("ST: urn:schemas-upnp-org:service:AVTransport:1\r\n"))
     }
 
     @Test

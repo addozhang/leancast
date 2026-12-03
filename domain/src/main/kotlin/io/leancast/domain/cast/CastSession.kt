@@ -122,7 +122,7 @@ class CastSession(
                 port.stop()
             }
             generation++
-            currentUri = uri?.takeIf { it.isNotBlank() }
+            currentUri = uri?.trim()?.takeIf { it.isNotEmpty() }
             currentMetaData = currentUri?.let { metaData }
             currentTitle = currentMetaData?.let { DidlParser.extractTitle(it) }
             lastError = null

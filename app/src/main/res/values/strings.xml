@@ -29,6 +29,7 @@
     <string name="error_playback_desc_timeout">Timed out connecting to or reading the stream. Retry from your phone or switch source.</string>
     <string name="error_playback_desc_dns">Unable to resolve the stream hostname. Check TV network or DNS settings.</string>
     <string name="error_playback_desc_unreachable">TV could not reach the stream host. Ensure phone and TV are on the same LAN.</string>
+    <string name="error_playback_desc_loopback">Sender passed a loopback address (127.0.0.1) unreachable from TV. Use a standard LAN DLNA app.</string>
     <string name="error_playback_desc_conn_reset">The stream host dropped the connection. Retry from your phone or switch quality.</string>
     <string name="error_playback_desc_codec">TV hardware decoder could not decode this stream. Try switching quality or source.</string>
     <string name="error_playback_desc_format">Unsupported or malformed stream format. Try switching source or quality.</string>

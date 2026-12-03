@@ -16,6 +16,7 @@ import io.leancast.domain.cast.CastSession
 import io.leancast.domain.cast.MediaHttpHeaders
 import io.leancast.domain.cast.PlaybackErrorClassifier
 import io.leancast.domain.cast.PlayerPort
+import io.leancast.domain.cast.TransportState
 import io.leancast.domain.upnp.MimeInference
 
 /**
@@ -36,6 +37,9 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
     @Volatile private var latestRequestedGeneration: Long = -1L
     /** Generation actually bound to ExoPlayer on the main thread; stamped onto Player.Listener callbacks. */
     private var boundPlayerGeneration: Long = -1L
+    /** Number of automatic startup retries already scheduled for [boundPlayerGeneration]. */
+    private var retryCountForGeneration: Int = 0
+    private var pendingRetry: Runnable? = null
     @Volatile private var released = false
 
     private val main = Handler(Looper.getMainLooper())
@@ -64,25 +68,36 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
         cachedIsLive = false
         main.post {
             if (released || gen != latestRequestedGeneration) return@post
-            val p = obtain()
+            cancelPendingRetry()
+            retryCountForGeneration = 0
             boundPlayerGeneration = gen
-            val mime = MimeInference.guessMimeType(uri)
-            val item = MediaItem.Builder().setUri(uri).setMimeType(mime).build()
-            // Route explicitly: DefaultMediaSourceFactory's inference misses
-            // CN CDNs whose manifests hide "m3u8" mid-path (youku et al.).
-            val source = when (mime) {
-                MimeInference.HLS ->
-                    androidx.media3.exoplayer.hls.HlsMediaSource
-                        .Factory(dataSources()).createMediaSource(item)
-                else ->
-                    androidx.media3.exoplayer.source.ProgressiveMediaSource
-                        .Factory(dataSources()).createMediaSource(item)
-            }
-            p.setMediaSource(source)
-            p.setPlaybackSpeed(session?.playbackSpeed ?: 1.0f)
-            p.prepare()
-            p.playWhenReady = true
+            prepareSourceOnMain(uri)
         }
+    }
+
+    private fun prepareSourceOnMain(uri: String) {
+        val p = obtain()
+        val mime = MimeInference.guessMimeType(uri)
+        val item = MediaItem.Builder().setUri(uri).setMimeType(mime).build()
+        // Route explicitly: DefaultMediaSourceFactory's inference misses
+        // CN CDNs whose manifests hide "m3u8" mid-path (youku et al.).
+        val source = when (mime) {
+            MimeInference.HLS ->
+                androidx.media3.exoplayer.hls.HlsMediaSource
+                    .Factory(dataSources()).createMediaSource(item)
+            else ->
+                androidx.media3.exoplayer.source.ProgressiveMediaSource
+                    .Factory(dataSources()).createMediaSource(item)
+        }
+        p.setMediaSource(source)
+        p.setPlaybackSpeed(session?.playbackSpeed ?: 1.0f)
+        p.prepare()
+        p.playWhenReady = true
+    }
+
+    private fun cancelPendingRetry() {
+        pendingRetry?.let { main.removeCallbacks(it) }
+        pendingRetry = null
     }
 
     override fun setPlaybackSpeed(speed: Float) {
@@ -104,6 +119,8 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
     override fun stop() {
         main.post {
             if (!released) {
+                cancelPendingRetry()
+                retryCountForGeneration = 0
                 boundPlayerGeneration = -1L
                 player?.stop()
             }
@@ -120,6 +137,7 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
         main.removeCallbacks(poller)
         main.post {
             main.removeCallbacks(poller)
+            cancelPendingRetry()
             boundPlayerGeneration = -1L
             player?.release()
             player = null
@@ -170,6 +188,8 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
                         val gen = boundPlayerGeneration
                         if (gen < 0L) return
                         if (playbackState == Player.STATE_READY) {
+                            cancelPendingRetry()
+                            retryCountForGeneration = 0
                             refreshCacheFrom(p)
                             session?.onPlayerPrepared(gen)
                         }
@@ -180,13 +200,42 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
 
                     override fun onPlayerError(error: PlaybackException) {
                         val gen = boundPlayerGeneration
-                        val reason = summarizeError(error)
+                        val uri = lastUri
+                        val classification = classifyError(error, uri)
+                        val delayMs = PlaybackErrorClassifier.retryDelayMs(
+                            classification = classification,
+                            attempt = retryCountForGeneration,
+                        )
+                        val canRetryStartup = session?.state == TransportState.TRANSITIONING &&
+                            gen >= 0L &&
+                            gen == latestRequestedGeneration &&
+                            delayMs != null &&
+                            uri != null
+                        if (canRetryStartup) {
+                            retryCountForGeneration++
+                            val attempt = retryCountForGeneration
+                            Log.w(
+                                TAG,
+                                "transient ${classification.code}; retry #$attempt in ${delayMs}ms uri=$uri",
+                            )
+                            cancelPendingRetry()
+                            val task = Runnable {
+                                pendingRetry = null
+                                if (released || gen != latestRequestedGeneration || gen != boundPlayerGeneration) {
+                                    return@Runnable
+                                }
+                                prepareSourceOnMain(uri!!)
+                            }
+                            pendingRetry = task
+                            main.postDelayed(task, delayMs!!)
+                            return
+                        }
                         Log.e(
                             TAG,
-                            "playback error ${error.errorCodeName} ($reason) uri=$lastUri",
+                            "playback error ${error.errorCodeName} (${classification.code}) uri=$uri",
                             error,
                         )
-                        if (gen >= 0L) session?.onPlayerError(gen, reason)
+                        if (gen >= 0L) session?.onPlayerError(gen, classification.code)
                     }
 
                     // Field diagnostics for "audio but no video" reports:
@@ -210,7 +259,10 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
             }
     }
 
-    private fun summarizeError(error: PlaybackException): String {
+    private fun classifyError(
+        error: PlaybackException,
+        uri: String?,
+    ): PlaybackErrorClassifier.Classification {
         val httpCause = generateSequence(error.cause) { it.cause }
             .take(16)
             .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
@@ -219,7 +271,8 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
             httpStatusCode = httpCause?.responseCode,
             errorCodeName = error.errorCodeName,
             cause = error.cause,
-        ).code
+            uri = uri,
+        )
     }
 
     companion object {

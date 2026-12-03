@@ -23,7 +23,7 @@ object SsdpMessageParser {
 
     fun parse(datagram: ByteArray, from: InetAddress, fromPort: Int = 0): SsdpInbound {
         val text = datagram.decodeToString().trimEnd('\u0000')
-        val firstLineEnd = text.indexOf("\r\n").let { if (it == -1) text.length else it }
+        val firstLineEnd = text.indexOf('\n').let { if (it == -1) text.length else it }
         val startLine = text.substring(0, firstLineEnd).trim { it == ' ' || it == '\r' || it == '\n' }
         if (!startLine.startsWith("M-SEARCH")) return SsdpInbound.Ignored("not M-SEARCH: $startLine")
 
@@ -47,7 +47,7 @@ object SsdpMessageParser {
 
     private fun parseHeaders(block: String): Map<String, String> {
         val map = mutableMapOf<String, String>()
-        block.split("\r\n").forEach { line ->
+        block.lineSequence().forEach { line ->
             val idx = line.indexOf(':')
             if (idx > 0) {
                 map[line.substring(0, idx).trim().uppercase()] = line.substring(idx + 1).trim()

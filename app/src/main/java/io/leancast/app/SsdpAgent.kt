@@ -86,8 +86,8 @@ class SsdpAgent(
             start()
         }
 
-        // Periodic refresh at max-age/2.
-        val refreshSec = (identity.maxAgeSeconds / 2).toLong().coerceAtLeast(30L)
+        // Periodic refresh: keep passive SSDP listeners fresh every 60 s (or faster if max-age is shorter).
+        val refreshSec = (identity.maxAgeSeconds / 2).toLong().coerceIn(30L, ALIVE_REFRESH_MAX_SEC)
         scheduler.scheduleAtFixedRate(
             { multicast(responder.aliveMessages(), group) },
             refreshSec,
@@ -145,6 +145,7 @@ class SsdpAgent(
         runCatching {
             val sock = MulticastSocket(null).apply {
                 reuseAddress = true
+                runCatching { timeToLive = MULTICAST_TTL }
                 bind(InetSocketAddress(PORT))
                 joinMulticastOnLan(this, group, currentLan?.first)
             }
@@ -209,16 +210,19 @@ class SsdpAgent(
         val responses = responder.responsesFor(msg)
         if (responses.isEmpty()) return
         val delayMs = responder.responseDelayMs(msg.mxSeconds)
+        Log.d(TAG, "M-SEARCH ST=${msg.st} from=${msg.from.hostAddress}:${msg.fromPort} -> ${responses.size} replies in ${delayMs}ms")
+        val target = InetSocketAddress(msg.from, msg.fromPort)
+        val sendBatch = Runnable {
+            val sock = socket ?: return@Runnable
+            responses.forEach { bytes ->
+                runCatching { sock.send(DatagramPacket(bytes, bytes.size, target)) }
+            }
+        }
         runCatching {
-            scheduler.schedule({
-                val sock = socket ?: return@schedule
-                responses.forEach { bytes ->
-                    runCatching {
-                        val target = InetSocketAddress(msg.from, msg.fromPort)
-                        sock.send(DatagramPacket(bytes, bytes.size, target))
-                    }
-                }
-            }, delayMs, TimeUnit.MILLISECONDS)
+            scheduler.schedule(sendBatch, delayMs, TimeUnit.MILLISECONDS)
+            // Send a second UDP copy shortly after to survive Wi-Fi packet loss
+            // when multiple cast receivers on the TV answer the same M-SEARCH.
+            scheduler.schedule(sendBatch, delayMs + REPLY_REDUNDANCY_GAP_MS, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -237,6 +241,9 @@ class SsdpAgent(
         const val GROUP = "239.255.255.250"
         private val GROUP_BYTES = byteArrayOf(239.toByte(), 255.toByte(), 255.toByte(), 250.toByte())
         const val PORT = 1900
+        private const val MULTICAST_TTL = 4
+        private const val ALIVE_REFRESH_MAX_SEC = 60L
+        private const val REPLY_REDUNDANCY_GAP_MS = 200L
         private const val BYEBYE_WAIT_MS = 300L
         private const val REANNOUNCE_GAP_MS = 150L
     }

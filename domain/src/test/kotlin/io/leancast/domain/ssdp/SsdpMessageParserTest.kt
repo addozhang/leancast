@@ -83,6 +83,21 @@ class SsdpMessageParserTest {
     }
 
     @Test
+    fun `bare LF line endings are accepted`() {
+        val wire = ("M-SEARCH * HTTP/1.1\n" +
+            "HOST: 239.255.255.250:1900\n" +
+            "MAN: \"ssdp:discover\"\n" +
+            "ST: urn:schemas-upnp-org:service:AVTransport:1\n" +
+            "MX: 3\n\n").toByteArray()
+
+        val msg = SsdpMessageParser.parse(wire, sender)
+        assertTrue(msg is SsdpInbound.MSearch)
+        msg as SsdpInbound.MSearch
+        assertEquals("urn:schemas-upnp-org:service:AVTransport:1", msg.st)
+        assertEquals(3, msg.mxSeconds)
+    }
+
+    @Test
     fun `unparseable MX yields null`() {
         val wire = ("M-SEARCH * HTTP/1.1\r\n" +
             "HOST: 239.255.255.250:1900\r\n" +
