@@ -11,10 +11,12 @@ class DeviceDescriptionDoc(private val desc: RendererDescription) {
     <friendlyName>${XmlUtil.escape(desc.friendlyName)}</friendlyName>
     <manufacturer>${XmlUtil.escape(desc.manufacturer)}</manufacturer>
     <manufacturerURL>https://github.com/addozhang/leancast</manufacturerURL>
+    <modelDescription>${XmlUtil.escape(desc.modelName)}</modelDescription>
     <modelName>${XmlUtil.escape(desc.modelName)}</modelName>
+    <modelNumber>1.0</modelNumber>
+    <serialNumber>${XmlUtil.escape(desc.uuid.removePrefix("uuid:"))}</serialNumber>
     <UDN>${XmlUtil.escape(desc.uuid)}</UDN>
     <dlna:X_DLNADOC>DMR-1.50</dlna:X_DLNADOC>
-    <dlna:X_DLNACAP>av-upload,image-upload,audio-upload</dlna:X_DLNACAP>
     <serviceList>
       <service>
         <serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
@@ -90,6 +92,11 @@ class DeviceDescriptionDoc(private val desc: RendererDescription) {
       <argument><name>MediaDuration</name><direction>out</direction><relatedStateVariable>CurrentMediaDuration</relatedStateVariable></argument>
       <argument><name>CurrentURI</name><direction>out</direction><relatedStateVariable>CurrentTrackURI</relatedStateVariable></argument>
       <argument><name>CurrentURIMetaData</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_AVTransportURIMetaData</relatedStateVariable></argument>
+      <argument><name>NextURI</name><direction>out</direction><relatedStateVariable>NextAVTransportURI</relatedStateVariable></argument>
+      <argument><name>NextURIMetaData</name><direction>out</direction><relatedStateVariable>NextAVTransportURIMetaData</relatedStateVariable></argument>
+      <argument><name>PlayMedium</name><direction>out</direction><relatedStateVariable>PlaybackStorageMedium</relatedStateVariable></argument>
+      <argument><name>RecordMedium</name><direction>out</direction><relatedStateVariable>RecordStorageMedium</relatedStateVariable></argument>
+      <argument><name>WriteStatus</name><direction>out</direction><relatedStateVariable>RecordMediumWriteStatus</relatedStateVariable></argument>
     </argumentList></action>
     <action><name>GetTransportSettings</name><argumentList>
       <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
@@ -121,7 +128,13 @@ class DeviceDescriptionDoc(private val desc: RendererDescription) {
     <stateVariable sendEvents="yes"><name>CurrentTrackDuration</name><dataType>string</dataType></stateVariable>
     <stateVariable sendEvents="yes"><name>CurrentMediaDuration</name><dataType>string</dataType></stateVariable>
     <stateVariable sendEvents="yes"><name>CurrentTrackMetaData</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>CurrentTrack</name><dataType>ui4</dataType></stateVariable>
     <stateVariable sendEvents="no"><name>NumberOfTracks</name><dataType>ui4</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>NextAVTransportURI</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>NextAVTransportURIMetaData</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>PlaybackStorageMedium</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>RecordStorageMedium</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>RecordMediumWriteStatus</name><dataType>string</dataType></stateVariable>
     <stateVariable sendEvents="no"><name>RelativeTimePosition</name><dataType>string</dataType></stateVariable>
     <stateVariable sendEvents="no"><name>AbsoluteTimePosition</name><dataType>string</dataType></stateVariable>
     <stateVariable sendEvents="no"><name>RelativeCounterPosition</name><dataType>i4</dataType></stateVariable>

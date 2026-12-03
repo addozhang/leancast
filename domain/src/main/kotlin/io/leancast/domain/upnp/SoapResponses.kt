@@ -96,6 +96,11 @@ object SoapResponses {
           <MediaDuration>${UpnpTime.renderMsToHms(durationMs)}</MediaDuration>
           <CurrentURI>${XmlUtil.escape(currentUri)}</CurrentURI>
           <CurrentURIMetaData>${XmlUtil.escape(currentUriMetaData)}</CurrentURIMetaData>
+          <NextURI></NextURI>
+          <NextURIMetaData></NextURIMetaData>
+          <PlayMedium>NETWORK</PlayMedium>
+          <RecordMedium>NOT_IMPLEMENTED</RecordMedium>
+          <WriteStatus>NOT_IMPLEMENTED</WriteStatus>
         </u:GetMediaInfoResponse>
         """.trimIndent(),
     )

@@ -243,8 +243,10 @@ class ReceiverService : Service() {
         )
     }
 
-    private fun serverToken(): String =
-        "Android/${Build.VERSION.RELEASE} UPnP/1.0 ${getString(R.string.model_name)}/1"
+    private fun serverToken(): String {
+        val product = getString(R.string.app_name).replace("\\s+".toRegex(), "")
+        return "Android/${Build.VERSION.RELEASE} UPnP/1.0 $product/1.0"
+    }
 
     private fun onTransportStateChanged(state: TransportState) {
         val launchPlayer = PlayerLaunchPolicy.shouldSurfacePlayer(state, playerVisible = CastBus.playerVisible)

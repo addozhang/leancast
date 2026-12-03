@@ -100,4 +100,41 @@ class DeviceDescriptionTest {
         }
         assertTrue(actions.contains("GetProtocolInfo"))
     }
+
+    @Test
+    fun `every SCPD argument references a declared stateVariable`() {
+        // Strict UPnP stacks (e.g. Platinum UPnP used by Douyu and others) reject
+        // the entire device if any action argument's relatedStateVariable is missing
+        // from serviceStateTable.
+        listOf(
+            "AVTransport" to doc.scpdAvt(),
+            "RenderingControl" to doc.scpdRcs(),
+            "ConnectionManager" to doc.scpdCmn(),
+        ).forEach { (serviceName, xml) ->
+            val dom = parseXml(xml)
+            val stateVars = dom.getElementsByTagName("stateVariable").let { nodes ->
+                (0 until nodes.length).map { i ->
+                    val node = nodes.item(i)
+                    val name = childText(node, "name")
+                    val dataType = childText(node, "dataType")
+                    assertTrue("$serviceName stateVariable name empty", name.isNotBlank())
+                    assertTrue("$serviceName stateVariable $name dataType empty", dataType.isNotBlank())
+                    name
+                }.toSet()
+            }
+            val args = dom.getElementsByTagName("argument")
+            assertTrue("$serviceName should declare arguments", args.length > 0)
+            for (i in 0 until args.length) {
+                val arg = args.item(i)
+                val argName = childText(arg, "name")
+                val direction = childText(arg, "direction")
+                val related = childText(arg, "relatedStateVariable")
+                assertTrue("$serviceName arg $argName invalid direction $direction", direction == "in" || direction == "out")
+                assertTrue(
+                    "$serviceName arg $argName references undeclared stateVariable '$related'",
+                    related in stateVars,
+                )
+            }
+        }
+    }
 }
