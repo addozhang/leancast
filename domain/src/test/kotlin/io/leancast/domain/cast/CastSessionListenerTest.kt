@@ -63,4 +63,19 @@ class CastSessionListenerTest {
         session.setUri("http://x/v.mp4", null)
         assertTrue(other.seen.isNotEmpty())
     }
+
+    @Test
+    fun `audio listeners receive volume and mute changes and stop after removal`() {
+        val session = CastSession(QuietPort())
+        val seen = mutableListOf<Pair<Int, Boolean>>()
+        val listener = CastSession.AudioListener { vol, muted -> seen += vol to muted }
+        session.addAudioListener(listener)
+
+        session.setVolume(42)
+        session.setMute(true)
+        session.removeAudioListener(listener)
+        session.setVolume(80)
+
+        assertEquals(listOf(42 to false, 42 to true), seen)
+    }
 }

@@ -11,6 +11,7 @@
     <string name="notif_text">状态: %1$s</string>
 
     <string name="status_service_stopped">已停止</string>
+    <string name="status_no_network">等待网络</string>
     <string name="status_ready">就绪</string>
     <string name="status_playing">正在播放</string>
     <string name="status_paused">已暂停</string>
@@ -20,6 +21,11 @@
     <string name="label_device_name">在手机投屏列表中选择</string>
     <string name="label_now_playing">当前状态</string>
     <string name="label_idle_hint">正在局域网待命，打开任意视频 App 点击 [TV] 即可直连播放</string>
+    <string name="label_no_network_title">等待局域网连接</string>
+    <string name="label_no_network_desc">尚未获取到局域网 IP，电视暂无法被手机发现。请检查 Wi-Fi 或网线连接。</string>
+    <string name="endpoint_offline">未连接局域网</string>
+    <string name="hint_scroll_more">上下滚动更多</string>
+    <string name="update_scroll_hint">方向键可滚动阅读</string>
     <string name="meta_spec_summary">DLNA / UPnP AV · 4K 硬解</string>
     <string name="error_playback_title">无法加载视频流（%1$s）</string>
     <string name="error_playback_desc">片源拒绝了电视端直接访问或解码失败，请在手机端重试或切换清晰度</string>
@@ -103,6 +109,8 @@
     <string name="osd_muted">已静音</string>
     <string name="osd_watched">已观看</string>
     <string name="osd_speed_label">播放倍速</string>
+    <string name="osd_back_again">再按一次返回退出</string>
+    <string name="osd_back_again_sub">2 秒内再次按下将停止播放</string>
     <string name="key_ok">OK</string>
     <string name="key_seek">◀ ▶</string>
     <string name="key_speed">▼</string>
@@ -110,5 +118,5 @@
     <string name="legend_play_pause">暂停/播放</string>
     <string name="legend_seek">快退/快进（长按加速）</string>
     <string name="legend_speed">倍速</string>
-    <string name="legend_exit">退出</string>
+    <string name="legend_exit">隐藏栏 / 双击退出</string>
 </resources>

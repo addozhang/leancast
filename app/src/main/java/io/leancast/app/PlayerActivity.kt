@@ -6,9 +6,11 @@ import android.graphics.Typeface
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -60,6 +62,11 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var centerPillTitle: TextView
     private lateinit var centerPillSub: TextView
 
+    private lateinit var volumeHud: LinearLayout
+    private lateinit var volumeHudIcon: ImageView
+    private lateinit var volumeHudFill: View
+    private lateinit var volumeHudText: TextView
+
     private lateinit var bottomBar: LinearLayout
     private lateinit var vodTimelineRow: LinearLayout
     private lateinit var vodStateIcon: ImageView
@@ -78,6 +85,13 @@ class PlayerActivity : AppCompatActivity() {
 
     private val clockFormat = SimpleDateFormat("HH:mm", Locale.US)
     private val ui = Handler(Looper.getMainLooper())
+    private var lastRenderedState: TransportState? = null
+    private var osdBarsShown: Boolean = false
+    private var oledDimmed: Boolean = false
+    private var backArmUntilMs: Long = 0L
+    private var pendingSeekTargetMs: Long = -1L
+    private var seekAnchorPosMs: Long = -1L
+
     private val hideCenterPill = Runnable {
         if (CastBus.session?.state != TransportState.TRANSITIONING) {
             centerPill.animate().alpha(0f).setDuration(200).withEndAction {
@@ -85,14 +99,31 @@ class PlayerActivity : AppCompatActivity() {
             }.start()
         }
     }
+    private val hideVolumeHud = Runnable {
+        volumeHud.animate().alpha(0f).setDuration(220).withEndAction {
+            volumeHud.visibility = View.GONE
+        }.start()
+    }
     private val hideBars = Runnable {
         if (CastBus.session?.state == TransportState.PLAYING) {
-            topBar.animate().alpha(0f).setDuration(250).withEndAction {
-                topBar.visibility = View.GONE
+            hideOsdBarsAnimated()
+        }
+    }
+    private val enterOledPauseDim = Runnable {
+        if (CastBus.session?.state == TransportState.PAUSED_PLAYBACK) {
+            oledDimmed = true
+            topBar.animate().alpha(OLED_DIM_ALPHA).setDuration(400).start()
+            bottomBar.animate().alpha(0f).setDuration(350).withEndAction {
+                if (oledDimmed) bottomBar.visibility = View.GONE
             }.start()
-            bottomBar.animate().alpha(0f).setDuration(250).withEndAction {
-                bottomBar.visibility = View.GONE
-            }.start()
+        }
+    }
+    private val commitDebouncedSeek = Runnable {
+        val target = pendingSeekTargetMs
+        pendingSeekTargetMs = -1L
+        seekAnchorPosMs = -1L
+        if (target >= 0L) {
+            CastBus.session?.seekTo(target)
         }
     }
     private val tickProgress = object : Runnable {
@@ -114,27 +145,53 @@ class PlayerActivity : AppCompatActivity() {
         runOnUiThread { applyTransportState(state, fromLiveTransition = true) }
     }
 
+    private val audioListener = CastSession.AudioListener { volume, muted ->
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                refreshProgressUi()
+                showVolumeHud(volume, muted)
+            }
+        }
+    }
+
     private fun applyTransportState(state: TransportState?, fromLiveTransition: Boolean) {
+        val previous = lastRenderedState
+        lastRenderedState = state
         when (state) {
             // A sender switching source does SetAVTransportURI + Play back to
             // back, so NO_MEDIA_PRESENT is transient. Finishing straight away
             // tore this activity down while audio kept playing.
-            null, TransportState.STOPPED -> finish()
-            TransportState.NO_MEDIA_PRESENT -> scheduleIdleFinish()
+            null, TransportState.STOPPED -> {
+                cancelPendingSeek()
+                finish()
+            }
+            TransportState.NO_MEDIA_PRESENT -> {
+                cancelPendingSeek()
+                scheduleIdleFinish()
+            }
             TransportState.PAUSED_PLAYBACK -> {
                 ui.removeCallbacks(finishIfStillIdle)
                 attachPlayerIfMissing()
+                updateKeepScreenOn(keepOn = false)
                 hideCenterPillImmediately() // Unobstructed center frame while paused!
+                oledDimmed = false
                 showOsdBars(persistent = true)
+                scheduleOledPauseDim()
             }
             TransportState.PLAYING -> {
+                cancelPendingSeek()
                 seekTracker.clear()
                 ui.removeCallbacks(finishIfStillIdle)
+                cancelOledPauseDim()
+                updateKeepScreenOn(keepOn = true)
                 attachPlayerIfMissing()
                 showOsdBars(persistent = false)
-                if (fromLiveTransition) {
+                // Only flash "Resumed" when returning from PAUSED_PLAYBACK;
+                // initial TRANSITIONING -> PLAYING fades cleanly into video.
+                if (fromLiveTransition && previous == TransportState.PAUSED_PLAYBACK) {
                     showCenterMessage(
                         iconRes = R.drawable.ic_osd_play,
+                        iconTint = Color.parseColor("#38BDF8"),
                         mainText = getString(R.string.osd_playing),
                         subText = currentClockSummary(),
                         persistent = false,
@@ -144,8 +201,11 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
             TransportState.TRANSITIONING -> {
+                cancelPendingSeek()
                 seekTracker.clear()
                 ui.removeCallbacks(finishIfStillIdle)
+                cancelOledPauseDim()
+                updateKeepScreenOn(keepOn = true)
                 attachPlayerIfMissing()
                 showOsdBars(persistent = true)
                 showBufferingMessage(CastBus.session?.currentTitle ?: "")
@@ -188,6 +248,7 @@ class PlayerActivity : AppCompatActivity() {
 
         topBar = buildTopBar()
         centerPill = buildCenterPill()
+        volumeHud = buildVolumeHud()
         bottomBar = buildBottomBar()
 
         root.addView(
@@ -207,6 +268,16 @@ class PlayerActivity : AppCompatActivity() {
             ),
         )
         root.addView(
+            volumeHud,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.END or Gravity.CENTER_VERTICAL,
+            ).apply {
+                rightMargin = dp(40)
+            },
+        )
+        root.addView(
             bottomBar,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -217,10 +288,12 @@ class PlayerActivity : AppCompatActivity() {
 
         setContentView(root)
         CastBus.session?.addListener(sessionListener)
+        CastBus.session?.addAudioListener(audioListener)
     }
 
     override fun onDestroy() {
         CastBus.session?.removeListener(sessionListener)
+        CastBus.session?.removeAudioListener(audioListener)
         ui.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -252,6 +325,8 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         CastBus.playerVisible = false
+        flushPendingSeekNow()
+        cancelOledPauseDim()
         ui.removeCallbacks(tickProgress)
         playerView.player = null
         super.onStop()
@@ -259,14 +334,22 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val session = CastBus.session ?: return super.onKeyDown(keyCode, event)
+        if (oledDimmed) {
+            wakeFromOledPauseDim()
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_INFO) {
+                return true
+            }
+        }
         return when (keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                flushPendingSeekNow()
                 if (session.state == TransportState.PLAYING) session.pause()
                 else session.resume()
                 true
             }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {
                 showOsdBars(persistent = session.state != TransportState.PLAYING)
+                if (session.state == TransportState.PAUSED_PLAYBACK) scheduleOledPauseDim()
                 true
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -275,6 +358,7 @@ class PlayerActivity : AppCompatActivity() {
                         showOsdBars(persistent = session.state != TransportState.PLAYING)
                         showCenterMessage(
                             iconRes = R.drawable.ic_osd_speed,
+                            iconTint = Color.parseColor("#38BDF8"),
                             mainText = OsdFormatter.formatSpeed(speed),
                             subText = getString(R.string.osd_speed_label),
                             persistent = false,
@@ -298,7 +382,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
             KeyEvent.KEYCODE_BACK -> {
-                session.stop()
+                handleBackKey(session)
                 true
             }
             else -> super.onKeyDown(keyCode, event)
@@ -306,10 +390,39 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     /**
-     * Seeks relative to the freshest known position. Key repeats arrive faster
-     * than the 500 ms position cache updates, so consecutive seeks accumulate
-     * on the last requested target instead of the stale cache, while expiring
-     * automatically if paused or snapped to a distant keyframe.
+     * Two-step Back guard:
+     * 1. If OSD bars are visible while actively playing, dismiss the OSD first.
+     * 2. Otherwise require a second Back press within [BACK_CONFIRM_MS] to stop
+     *    playback so accidental presses never kill the stream.
+     */
+    private fun handleBackKey(session: CastSession) {
+        if (session.state == TransportState.PLAYING && osdBarsShown) {
+            ui.removeCallbacks(hideBars)
+            hideOsdBarsAnimated()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now < backArmUntilMs) {
+            backArmUntilMs = 0L
+            cancelPendingSeek()
+            session.stop()
+            return
+        }
+        backArmUntilMs = now + BACK_CONFIRM_MS
+        showCenterMessage(
+            iconRes = R.drawable.ic_osd_back,
+            iconTint = Color.parseColor("#FBBF24"),
+            mainText = getString(R.string.osd_back_again),
+            subText = getString(R.string.osd_back_again_sub),
+            persistent = false,
+            durationMs = BACK_CONFIRM_MS,
+        )
+    }
+
+    /**
+     * Debounced D-pad seek: updates the timeline and center preview pill
+     * immediately on every keypress, and commits a single `session.seekTo(...)`
+     * [SEEK_DEBOUNCE_MS] after the user pauses/releases Left/Right.
      */
     private val seekTracker = PendingSeekTracker()
 
@@ -317,24 +430,50 @@ class PlayerActivity : AppCompatActivity() {
         val session = CastBus.session ?: return
         val cached = session.positionMs()
         val duration = session.durationMs()
-        val base = seekTracker.basePosition(cached)
+        if (pendingSeekTargetMs < 0L) {
+            seekAnchorPosMs = seekTracker.basePosition(cached)
+        }
+        val base = if (pendingSeekTargetMs >= 0L) pendingSeekTargetMs else seekTracker.basePosition(cached)
         val unclamped = (base + deltaMs).coerceAtLeast(0L)
         val target = if (duration > 0L) unclamped.coerceAtMost(duration) else unclamped
-        seekTracker.recordSeek(target)
-        session.seekTo(target)
 
-        val deltaText = OsdFormatter.formatSeekDelta(deltaMs)
+        pendingSeekTargetMs = target
+        seekTracker.recordSeek(target)
+        ui.removeCallbacks(commitDebouncedSeek)
+        ui.postDelayed(commitDebouncedSeek, SEEK_DEBOUNCE_MS)
+
+        val totalDelta = target - seekAnchorPosMs
+        val deltaText = OsdFormatter.formatSeekDelta(if (totalDelta != 0L) totalDelta else deltaMs)
         val targetClock = OsdFormatter.formatClock(target)
         val durClock = if (duration > 0L) " / ${OsdFormatter.formatClock(duration)}" else ""
 
         showOsdBars(persistent = session.state != TransportState.PLAYING)
+        if (session.state == TransportState.PAUSED_PLAYBACK) scheduleOledPauseDim()
         showCenterMessage(
             iconRes = if (deltaMs >= 0) R.drawable.ic_osd_ff else R.drawable.ic_osd_rw,
+            iconTint = Color.parseColor("#38BDF8"),
             mainText = deltaText,
             subText = "$targetClock$durClock",
             persistent = false,
+            durationMs = SEEK_PILL_TIMEOUT_MS,
         )
         refreshProgressUi(overridePosMs = target)
+    }
+
+    private fun flushPendingSeekNow() {
+        val target = pendingSeekTargetMs
+        if (target >= 0L) {
+            ui.removeCallbacks(commitDebouncedSeek)
+            pendingSeekTargetMs = -1L
+            seekAnchorPosMs = -1L
+            CastBus.session?.seekTo(target)
+        }
+    }
+
+    private fun cancelPendingSeek() {
+        ui.removeCallbacks(commitDebouncedSeek)
+        pendingSeekTargetMs = -1L
+        seekAnchorPosMs = -1L
     }
 
     private fun buildTopBar(): LinearLayout {
@@ -349,7 +488,7 @@ class PlayerActivity : AppCompatActivity() {
                     Color.parseColor("#0004070E"),
                 ),
             )
-            setPadding(dp(44), dp(26), dp(44), dp(38))
+            setPadding(dp(48), dp(26), dp(48), dp(38))
         }
 
         // Left: Optional LIVE badge + Video Title
@@ -412,7 +551,8 @@ class PlayerActivity : AppCompatActivity() {
             visibility = View.GONE
             setTextColor(Color.parseColor("#BAE6FD"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            applyTabularNums(this)
             setPadding(dp(10), dp(4), dp(10), dp(4))
             background = pillDrawable("#4038BDF8", "#8038BDF8")
         }
@@ -445,7 +585,8 @@ class PlayerActivity : AppCompatActivity() {
             text = clockFormat.format(Date())
             setTextColor(Color.parseColor("#E6F1F5F9"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            typeface = Typeface.MONOSPACE
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            applyTabularNums(this)
             setShadowLayer(4f, 0f, 1f, Color.parseColor("#80000000"))
         }
         bar.addView(topClockView, LinearLayout.LayoutParams(
@@ -488,19 +629,88 @@ class PlayerActivity : AppCompatActivity() {
         }
         centerPillTitle = TextView(this).apply {
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            applyTabularNums(this)
+            setSingleLine(true)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            maxWidth = dp(420)
         }
         centerPillSub = TextView(this).apply {
             setTextColor(Color.parseColor("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            typeface = Typeface.MONOSPACE
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            applyTabularNums(this)
+            setSingleLine(true)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            maxWidth = dp(420)
         }
-        textCol.addView(centerPillTitle)
+        textCol.addView(centerPillTitle, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
         textCol.addView(centerPillSub, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(2) })
         box.addView(textCol)
+        return box
+    }
+
+    /** Right-side transient vertical volume pill triggered by DLNA SetVolume / SetMute. */
+    private fun buildVolumeHud(): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+            setPadding(dp(14), dp(16), dp(14), dp(16))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#E00A0F1C"))
+                setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+            }
+        }
+        volumeHudIcon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_osd_volume)
+            setColorFilter(Color.parseColor("#38BDF8"))
+        }
+        box.addView(volumeHudIcon, LinearLayout.LayoutParams(dp(20), dp(20)).apply {
+            bottomMargin = dp(10)
+        })
+
+        val track = FrameLayout(this).apply {
+            background = pillDrawable("#33FFFFFF", null)
+        }
+        volumeHudFill = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#7DD3FC")),
+            ).apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+            }
+        }
+        track.addView(
+            volumeHudFill,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM),
+        )
+        box.addView(track, LinearLayout.LayoutParams(dp(6), dp(VOLUME_BAR_HEIGHT_DP)).apply {
+            bottomMargin = dp(10)
+        })
+
+        volumeHudText = TextView(this).apply {
+            text = "0%"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            applyTabularNums(this)
+            gravity = Gravity.CENTER
+            setSingleLine(true)
+        }
+        box.addView(volumeHudText, LinearLayout.LayoutParams(
+            dp(44), ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
         return box
     }
 
@@ -515,7 +725,7 @@ class PlayerActivity : AppCompatActivity() {
                     Color.parseColor("#0004070E"),
                 ),
             )
-            setPadding(dp(44), dp(46), dp(44), dp(28))
+            setPadding(dp(48), dp(46), dp(48), dp(28))
         }
 
         // VOD timeline row: State vector icon + Elapsed + Dual-layer Progress + Thumb + Duration
@@ -535,7 +745,8 @@ class PlayerActivity : AppCompatActivity() {
             text = "00:00"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            applyTabularNums(this)
         }
         vodTimelineRow.addView(elapsedView, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -575,7 +786,8 @@ class PlayerActivity : AppCompatActivity() {
             text = "00:00"
             setTextColor(Color.parseColor("#E2E8F0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            typeface = Typeface.MONOSPACE
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            applyTabularNums(this)
         }
         vodTimelineRow.addView(durationView, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -585,7 +797,7 @@ class PlayerActivity : AppCompatActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         ))
 
-        // Live timeline row: State vector icon + Watched MM:SS + right LIVE label
+        // Live timeline row: State vector icon + Watched MM:SS + matching vector LIVE dot
         liveTimelineRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -601,15 +813,24 @@ class PlayerActivity : AppCompatActivity() {
         liveWatchedView = TextView(this).apply {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.MONOSPACE
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            applyTabularNums(this)
         }
         liveTimelineRow.addView(liveWatchedView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        liveTimelineRow.addView(TextView(this).apply {
-            text = "● ${getString(R.string.osd_live)}"
+        val liveRightTag = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        liveRightTag.addView(View(this).apply {
+            background = pillDrawable("#F87171", null)
+        }, LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(6) })
+        liveRightTag.addView(TextView(this).apply {
+            text = getString(R.string.osd_live)
             setTextColor(Color.parseColor("#FCA5A5"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.DEFAULT_BOLD
         })
+        liveTimelineRow.addView(liveRightTag)
         bar.addView(liveTimelineRow, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         ))
@@ -768,6 +989,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun showOsdBars(persistent: Boolean) {
+        osdBarsShown = true
         topBar.animate().cancel()
         bottomBar.animate().cancel()
         topBar.alpha = 1f
@@ -781,10 +1003,69 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun showCenterMessage(iconRes: Int, mainText: String, subText: String, persistent: Boolean) {
+    private fun hideOsdBarsAnimated() {
+        osdBarsShown = false
+        topBar.animate().alpha(0f).setDuration(220).withEndAction {
+            if (!osdBarsShown) topBar.visibility = View.GONE
+        }.start()
+        bottomBar.animate().alpha(0f).setDuration(220).withEndAction {
+            if (!osdBarsShown) bottomBar.visibility = View.GONE
+        }.start()
+    }
+
+    private fun scheduleOledPauseDim() {
+        ui.removeCallbacks(enterOledPauseDim)
+        ui.postDelayed(enterOledPauseDim, OLED_PAUSE_DIM_MS)
+    }
+
+    private fun cancelOledPauseDim() {
+        ui.removeCallbacks(enterOledPauseDim)
+        oledDimmed = false
+    }
+
+    private fun wakeFromOledPauseDim() {
+        cancelOledPauseDim()
+        val paused = CastBus.session?.state == TransportState.PAUSED_PLAYBACK
+        showOsdBars(persistent = paused)
+        if (paused) scheduleOledPauseDim()
+    }
+
+    private fun updateKeepScreenOn(keepOn: Boolean) {
+        if (keepOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun showVolumeHud(percent: Int, muted: Boolean) {
+        val clamped = percent.coerceIn(0, 100)
+        volumeHudIcon.setImageResource(if (muted) R.drawable.ic_osd_mute else R.drawable.ic_osd_volume)
+        volumeHudIcon.setColorFilter(Color.parseColor(if (muted) "#F87171" else "#38BDF8"))
+        val barPx = if (muted) 0 else (dp(VOLUME_BAR_HEIGHT_DP) * clamped) / 100
+        volumeHudFill.layoutParams = (volumeHudFill.layoutParams as FrameLayout.LayoutParams).apply {
+            height = barPx
+        }
+        volumeHudText.text = if (muted) "0%" else "$clamped%"
+        volumeHud.animate().cancel()
+        volumeHud.alpha = 1f
+        volumeHud.visibility = View.VISIBLE
+        ui.removeCallbacks(hideVolumeHud)
+        ui.postDelayed(hideVolumeHud, VOLUME_HUD_TIMEOUT_MS)
+    }
+
+    private fun showCenterMessage(
+        iconRes: Int,
+        iconTint: Int,
+        mainText: String,
+        subText: String,
+        persistent: Boolean,
+        durationMs: Long = PILL_TIMEOUT_MS,
+    ) {
         centerSpinner.visibility = View.GONE
         centerIcon.visibility = View.VISIBLE
         centerIcon.setImageResource(iconRes)
+        centerIcon.setColorFilter(iconTint)
         centerPillTitle.text = mainText
         centerPillSub.text = subText
         centerPillSub.visibility = if (subText.isBlank()) View.GONE else View.VISIBLE
@@ -793,7 +1074,7 @@ class PlayerActivity : AppCompatActivity() {
         centerPill.visibility = View.VISIBLE
         ui.removeCallbacks(hideCenterPill)
         if (!persistent) {
-            ui.postDelayed(hideCenterPill, PILL_TIMEOUT_MS)
+            ui.postDelayed(hideCenterPill, durationMs)
         }
     }
 
@@ -822,12 +1103,25 @@ class PlayerActivity : AppCompatActivity() {
         if (strokeHex != null) setStroke(dp(1), Color.parseColor(strokeHex))
     }
 
+    private fun applyTabularNums(view: TextView) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            view.fontFeatureSettings = "tnum"
+        }
+    }
+
     private fun dp(value: Int): Int =
         (resources.displayMetrics.density * value).toInt()
 
     companion object {
         private const val BAR_TIMEOUT_MS = 3_000L
         private const val PILL_TIMEOUT_MS = 1_300L
+        private const val SEEK_PILL_TIMEOUT_MS = 1_500L
+        private const val SEEK_DEBOUNCE_MS = 380L
+        private const val BACK_CONFIRM_MS = 2_000L
+        private const val VOLUME_HUD_TIMEOUT_MS = 1_400L
+        private const val OLED_PAUSE_DIM_MS = 60_000L
+        private const val OLED_DIM_ALPHA = 0.35f
+        private const val VOLUME_BAR_HEIGHT_DP = 96
 
         /** How long NO_MEDIA_PRESENT must persist before the player screen exits. */
         private const val SWITCH_GRACE_MS = 1_500L

@@ -59,8 +59,14 @@ class CastSession(
         fun onStateChanged(state: TransportState)
     }
 
+    /** Notified whenever volume or mute changes (e.g. from a DLNA sender). */
+    fun interface AudioListener {
+        fun onAudioChanged(volume: Int, muted: Boolean)
+    }
+
     private val lock = Any()
     private val listeners = CopyOnWriteArrayList<Listener>()
+    private val audioListeners = CopyOnWriteArrayList<AudioListener>()
     @Volatile private var volumeSink: VolumeSink? = null
     @Volatile private var muteSink: MuteSink? = null
     @Volatile private var speedSink: SpeedSink? = null
@@ -103,6 +109,14 @@ class CastSession(
 
     fun removeListener(l: Listener) {
         listeners -= l
+    }
+
+    fun addAudioListener(l: AudioListener) {
+        audioListeners += l
+    }
+
+    fun removeAudioListener(l: AudioListener) {
+        audioListeners -= l
     }
 
     fun setVolumeSink(sink: VolumeSink) {
@@ -378,17 +392,21 @@ class CastSession(
 
     fun setVolume(percent: Int) {
         val clamped = VolumeMath.clampPercent(percent)
-        synchronized(lock) {
+        val currentMuted = synchronized(lock) {
             volume = clamped
+            muted
         }
         volumeSink?.onVolumeChanged(clamped)
+        audioListeners.forEach { it.onAudioChanged(clamped, currentMuted) }
     }
 
     fun setMute(mute: Boolean) {
-        synchronized(lock) {
+        val currentVol = synchronized(lock) {
             muted = mute
+            volume
         }
         muteSink?.onMuteChanged(mute)
+        audioListeners.forEach { it.onAudioChanged(currentVol, mute) }
     }
 
     private fun notifyListeners(next: TransportState) {

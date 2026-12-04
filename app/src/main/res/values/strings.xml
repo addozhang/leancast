@@ -11,6 +11,7 @@
     <string name="notif_text">Status: %1$s</string>
 
     <string name="status_service_stopped">OFFLINE</string>
+    <string name="status_no_network">NO NETWORK</string>
     <string name="status_ready">READY</string>
     <string name="status_playing">PLAYING</string>
     <string name="status_paused">PAUSED</string>
@@ -20,6 +21,11 @@
     <string name="label_device_name">SELECT IN YOUR VIDEO APP</string>
     <string name="label_now_playing">STATUS</string>
     <string name="label_idle_hint">Listening on LAN. Tap the [TV] cast icon in any video app to start streaming.</string>
+    <string name="label_no_network_title">Waiting for LAN Network</string>
+    <string name="label_no_network_desc">No LAN IP address acquired yet. Phone apps cannot discover this TV until Wi-Fi or Ethernet connects.</string>
+    <string name="endpoint_offline">No LAN IP</string>
+    <string name="hint_scroll_more">Scroll for more</string>
+    <string name="update_scroll_hint">D-pad scrollable</string>
     <string name="meta_spec_summary">DLNA / UPnP AV · 4K HW Decode</string>
     <string name="error_playback_title">Unable to load stream (%1$s)</string>
     <string name="error_playback_desc">The stream host rejected or failed direct TV playback. Retry from your phone or switch quality.</string>
@@ -97,12 +103,14 @@
     <string name="pill_stopped">STOPPED</string>
 
     <string name="osd_paused">Paused</string>
-    <string name="osd_playing">Playing</string>
+    <string name="osd_playing">Resumed</string>
     <string name="osd_loading">Buffering…</string>
     <string name="osd_live">LIVE</string>
     <string name="osd_muted">Muted</string>
     <string name="osd_watched">Watched</string>
     <string name="osd_speed_label">Playback Speed</string>
+    <string name="osd_back_again">Press Back again to exit</string>
+    <string name="osd_back_again_sub">Press within 2s to stop playback</string>
     <string name="key_ok">OK</string>
     <string name="key_seek">◀ ▶</string>
     <string name="key_speed">▼</string>
@@ -110,5 +118,5 @@
     <string name="legend_play_pause">Play / Pause</string>
     <string name="legend_seek">Seek (Hold to Accelerate)</string>
     <string name="legend_speed">Speed</string>
-    <string name="legend_exit">Exit</string>
+    <string name="legend_exit">Dismiss / 2× Exit</string>
 </resources>

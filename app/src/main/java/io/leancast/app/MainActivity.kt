@@ -20,6 +20,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.ImageView
@@ -53,6 +54,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var badgeText: TextView
     private lateinit var badgeContainer: LinearLayout
     private lateinit var heroDeviceName: TextView
+    private lateinit var endpointBar: LinearLayout
     private lateinit var endpointText: TextView
 
     private lateinit var statusBox: LinearLayout
@@ -62,7 +64,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusBodyText: TextView
     private lateinit var guideStep3: TextView
 
+    private lateinit var rightScroll: ScrollView
+    private lateinit var scrollMoreHint: TextView
     private lateinit var renameCard: View
+    private lateinit var autostartCard: View
+    private lateinit var serviceCard: View
+    private lateinit var languageCard: View
+    private lateinit var updateCard: View
     private lateinit var autostartStatus: TextView
     private lateinit var autostartPill: TextView
     private lateinit var serviceStatus: TextView
@@ -76,11 +84,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var updatePill: TextView
 
     private var renderedBadgeKey: String? = null
+    private var renderedEndpointKey: String? = null
     private var renderedStatusBoxKey: String? = null
     private var renderedAutostart: Boolean? = null
     private var renderedServiceRunning: Boolean? = null
     private var renderedUpdateKey: String? = null
     private var wasResumeVisible: Boolean = false
+    private var pendingFocusCardKey: String? = null
 
     private val updateExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "leancast-updater").apply { isDaemon = true }
@@ -108,6 +118,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
+        pendingFocusCardKey = savedInstanceState?.getString(STATE_FOCUS_CARD)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -118,7 +129,7 @@ class MainActivity : AppCompatActivity() {
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(Color.parseColor("#060A14"), Color.parseColor("#0B1120"), Color.parseColor("#090E1A")),
             )
-            setPadding(dp(44), dp(36), dp(44), dp(36))
+            setPadding(dp(48), dp(32), dp(48), dp(32))
         }
 
         val leftCol = buildLeftHeroCard()
@@ -126,27 +137,60 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(
             leftCol,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 57f).apply {
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 56f).apply {
                 rightMargin = dp(28)
             },
         )
         root.addView(
             rightCol,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 43f),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 44f),
         )
 
         setContentView(root)
         ReceiverService.start(this)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val focusKey = pendingFocusCardKey ?: currentFocusedCardKey()
+        if (focusKey != null) outState.putString(STATE_FOCUS_CARD, focusKey)
+    }
+
     override fun onResume() {
         super.onResume()
         renderStatus()
-        // Prioritize Resume Fullscreen card when returning during active playback.
-        val target = if (resumePlayerCard.visibility == View.VISIBLE) resumePlayerCard else renameCard
+        // Restore explicit focus target (e.g. Language card after locale toggle),
+        // otherwise prioritize Resume Fullscreen during active playback.
+        val restored = pendingFocusCardKey?.let(::cardForKey)
+        pendingFocusCardKey = null
+        val target = when {
+            restored != null && restored.visibility == View.VISIBLE -> restored
+            resumePlayerCard.visibility == View.VISIBLE -> resumePlayerCard
+            else -> renameCard
+        }
         target.post { target.requestFocus() }
         poll.postDelayed(pollTask, 1000)
         maybeAutoCheckUpdate()
+    }
+
+    private fun currentFocusedCardKey(): String? = when {
+        ::resumePlayerCard.isInitialized && resumePlayerCard.hasFocus() -> KEY_CARD_RESUME
+        ::renameCard.isInitialized && renameCard.hasFocus() -> KEY_CARD_RENAME
+        ::autostartCard.isInitialized && autostartCard.hasFocus() -> KEY_CARD_AUTOSTART
+        ::serviceCard.isInitialized && serviceCard.hasFocus() -> KEY_CARD_SERVICE
+        ::languageCard.isInitialized && languageCard.hasFocus() -> KEY_CARD_LANGUAGE
+        ::updateCard.isInitialized && updateCard.hasFocus() -> KEY_CARD_UPDATES
+        else -> null
+    }
+
+    private fun cardForKey(key: String): View? = when (key) {
+        KEY_CARD_RESUME -> resumePlayerCard
+        KEY_CARD_RENAME -> renameCard
+        KEY_CARD_AUTOSTART -> autostartCard
+        KEY_CARD_SERVICE -> serviceCard
+        KEY_CARD_LANGUAGE -> languageCard
+        KEY_CARD_UPDATES -> updateCard
+        else -> null
     }
 
     override fun onPause() {
@@ -200,8 +244,9 @@ class MainActivity : AppCompatActivity() {
         brandRow.addView(TextView(this).apply {
             text = "v${appVersionName()}"
             setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            applyTabularNums(this)
             setPadding(dp(7), dp(2), dp(7), dp(2))
             background = roundedRect(
                 fillColor = Color.parseColor("#1E293B"),
@@ -214,8 +259,9 @@ class MainActivity : AppCompatActivity() {
         })
         heroUpdateBadge = TextView(this).apply {
             setTextColor(Color.parseColor("#7DD3FC"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            applyTabularNums(this)
             setPadding(dp(7), dp(2), dp(7), dp(2))
             background = roundedRect(
                 fillColor = Color.parseColor("#3338BDF8"),
@@ -232,7 +278,7 @@ class MainActivity : AppCompatActivity() {
         titleCol.addView(TextView(this).apply {
             text = getString(R.string.app_tagline)
             setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         })
         headerRow.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
@@ -246,7 +292,7 @@ class MainActivity : AppCompatActivity() {
             rightMargin = dp(7)
         })
         badgeText = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
         }
         badgeContainer.addView(badgeText)
@@ -256,18 +302,18 @@ class MainActivity : AppCompatActivity() {
         // Cast Discovery Name Section
         card.addView(TextView(this).apply {
             text = getString(R.string.label_device_name)
-            setTextColor(Color.parseColor("#64748B"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.08f
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(20)
+            topMargin = dp(18)
         })
 
         heroDeviceName = TextView(this).apply {
             text = settings.friendlyName()
             setTextColor(Color.parseColor("#FFFFFF"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f)
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -277,7 +323,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         // Single-line Merged Endpoint + Capabilities Bar
-        val endpointBar = LinearLayout(this).apply {
+        endpointBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(10), dp(14), dp(10))
@@ -289,17 +335,18 @@ class MainActivity : AppCompatActivity() {
             )
         }
         endpointText = TextView(this).apply {
-            text = "-:-"
+            text = getString(R.string.endpoint_offline)
             setTextColor(Color.parseColor("#E2E8F0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.MONOSPACE
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            applyTabularNums(this)
             maxLines = 1
         }
         endpointBar.addView(endpointText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         endpointBar.addView(TextView(this).apply {
             text = getString(R.string.meta_spec_summary)
             setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             maxLines = 1
         })
         card.addView(endpointBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -324,15 +371,18 @@ class MainActivity : AppCompatActivity() {
             rightMargin = dp(7)
         })
         statusHeaderLabel = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.06f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
         statusTopRow.addView(statusHeaderLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         statusHeaderMeta = TextView(this).apply {
             setTextColor(Color.parseColor("#7DD3FC"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            applyTabularNums(this)
             visibility = View.GONE
         }
         statusTopRow.addView(statusHeaderMeta)
@@ -341,7 +391,7 @@ class MainActivity : AppCompatActivity() {
         statusBodyText = TextView(this).apply {
             setTextColor(Color.parseColor("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            maxLines = 2
+            maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
             setLineSpacing(dp(2).toFloat(), 1f)
         }
@@ -360,12 +410,12 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#1E293B"))
         }
         card.addView(divider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
-            bottomMargin = dp(12)
+            bottomMargin = dp(13)
         })
         card.addView(TextView(this).apply {
             text = getString(R.string.guide_title)
-            setTextColor(Color.parseColor("#64748B"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.08f
         })
@@ -373,16 +423,16 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
         }
         stepsRow.addView(makeGuideStep("1", getString(R.string.guide_step_1)).first, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            rightMargin = dp(10)
+            rightMargin = dp(12)
         })
         stepsRow.addView(makeGuideStep("2", getString(R.string.guide_step_2)).first, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            rightMargin = dp(10)
+            rightMargin = dp(12)
         })
         val step3 = makeGuideStep("3", getString(R.string.guide_step_3, settings.friendlyName()))
         guideStep3 = step3.second
         stepsRow.addView(step3.first, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         card.addView(stepsRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(8)
+            topMargin = dp(10)
         })
 
         return card
@@ -393,28 +443,67 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
         }
-        row.addView(TextView(this).apply {
+        val badge = TextView(this).apply {
             this.text = num
+            gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#38BDF8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            rightMargin = dp(6)
+            background = roundedRect(
+                fillColor = Color.parseColor("#2638BDF8"),
+                strokeColor = Color.parseColor("#6638BDF8"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(999).toFloat(),
+            )
+        }
+        row.addView(badge, LinearLayout.LayoutParams(dp(20), dp(20)).apply {
+            rightMargin = dp(8)
+            topMargin = dp(1)
         })
         val body = TextView(this).apply {
             this.text = text
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            setLineSpacing(dp(1).toFloat(), 1f)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setLineSpacing(dp(2).toFloat(), 1f)
         }
         row.addView(body, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         return row to body
     }
 
     private fun buildRightActionColumn(): View {
-        val scroll = ScrollView(this).apply {
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(2), dp(12), dp(10))
+        }
+        headerRow.addView(TextView(this).apply {
+            text = getString(R.string.section_controls)
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.08f
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        scrollMoreHint = TextView(this).apply {
+            text = "↕ ${getString(R.string.hint_scroll_more)}"
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            visibility = View.GONE
+        }
+        headerRow.addView(scrollMoreHint)
+        wrapper.addView(headerRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        rightScroll = ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(24))
             clipChildren = false
             clipToPadding = false
         }
@@ -424,19 +513,8 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(10), dp(6), dp(10), dp(10))
         }
-
-        col.addView(TextView(this).apply {
-            text = getString(R.string.section_controls)
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.08f
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(12)
-            leftMargin = dp(4)
-        })
 
         // Card 0: Resume Fullscreen Player (with mini live progress bar; shown when active)
         val resumeRefs = makeActionCard(
@@ -453,7 +531,8 @@ class MainActivity : AppCompatActivity() {
         resumePlayerPill = resumeRefs.pill
         resumeProgressBar = resumeRefs.miniProgress!!
         resumePlayerPill.setTextColor(Color.parseColor("#7DD3FC"))
-        resumePlayerPill.typeface = Typeface.MONOSPACE
+        resumePlayerPill.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        applyTabularNums(resumePlayerPill)
         resumePlayerPill.background = roundedRect(
             fillColor = Color.parseColor("#3338BDF8"),
             strokeColor = Color.parseColor("#6638BDF8"),
@@ -491,9 +570,10 @@ class MainActivity : AppCompatActivity() {
                 renderStatus()
             },
         )
+        autostartCard = autoRefs.card
         autostartStatus = autoRefs.subtitle
         autostartPill = autoRefs.pill
-        col.addView(autoRefs.card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        col.addView(autostartCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(12)
         })
 
@@ -508,23 +588,26 @@ class MainActivity : AppCompatActivity() {
                 poll.postDelayed({ renderStatus() }, 250)
             },
         )
+        serviceCard = svcRefs.card
         serviceStatus = svcRefs.subtitle
         servicePill = svcRefs.pill
-        col.addView(svcRefs.card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        col.addView(serviceCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(12)
         })
 
-        // Card 4: Language Switch (calm neutral pill so cyan stays reserved for focus)
+        // Card 4: Language Switch (calm neutral pill; preserves focus across recreate)
         val langRefs = makeActionCard(
             title = getString(R.string.setting_language),
             subtitle = getString(R.string.setting_language_desc),
             pillText = getString(R.string.setting_language_pill),
             onClick = {
+                pendingFocusCardKey = KEY_CARD_LANGUAGE
                 settings.toggleLanguage()
                 recreate()
             },
         )
-        col.addView(langRefs.card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        languageCard = langRefs.card
+        col.addView(languageCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(12)
         })
 
@@ -535,12 +618,14 @@ class MainActivity : AppCompatActivity() {
             pillText = "",
             onClick = { showUpdateDialog() },
         )
+        updateCard = updateRefs.card
         updateStatus = updateRefs.subtitle
         updatePill = updateRefs.pill
-        col.addView(updateRefs.card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        col.addView(updateCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        scroll.addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return scroll
+        rightScroll.addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        wrapper.addView(rightScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        return wrapper
     }
 
     private data class ActionCardRefs(
@@ -555,16 +640,19 @@ class MainActivity : AppCompatActivity() {
         subtitle: String,
         pillText: String,
         includeMiniProgress: Boolean = false,
+        scaleOnFocus: Boolean = true,
         onClick: () -> Unit,
     ): ActionCardRefs {
+        // Solid opaque fills + zero raw elevation prevent clipped rectangular
+        // shadows on Android TV API 21-28 boxes.
         val normalBg = roundedRect(
-            fillColor = Color.parseColor("#D1141E33"),
-            strokeColor = Color.parseColor("#2494A3B8"),
+            fillColor = Color.parseColor("#141E33"),
+            strokeColor = Color.parseColor("#2994A3B8"),
             strokeWidthPx = dp(2),
             radiusPx = dp(14).toFloat(),
         )
         val focusedBg = roundedRect(
-            fillColor = Color.parseColor("#F51C2945"),
+            fillColor = Color.parseColor("#1B2944"),
             strokeColor = Color.parseColor("#38BDF8"),
             strokeWidthPx = dp(3),
             radiusPx = dp(14).toFloat(),
@@ -580,9 +668,10 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { onClick() }
             setOnFocusChangeListener { v, hasFocus ->
                 v.background = if (hasFocus) focusedBg else normalBg
-                val scale = if (hasFocus) 1.022f else 1.0f
-                v.elevation = if (hasFocus) dp(8).toFloat() else 0f
-                v.animate().scaleX(scale).scaleY(scale).setDuration(140).start()
+                if (scaleOnFocus) {
+                    val scale = if (hasFocus) 1.015f else 1.0f
+                    v.animate().scaleX(scale).scaleY(scale).setDuration(140).start()
+                }
             }
         }
 
@@ -604,8 +693,8 @@ class MainActivity : AppCompatActivity() {
         }
         val subView = TextView(this).apply {
             text = subtitle
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#A3B4C8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -621,6 +710,7 @@ class MainActivity : AppCompatActivity() {
             text = pillText
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.DEFAULT_BOLD
+            applyTabularNums(this)
             setPadding(dp(11), dp(5), dp(11), dp(5))
             setTextColor(Color.parseColor("#CBD5E1"))
             background = neutralPillDrawable()
@@ -663,9 +753,12 @@ class MainActivity : AppCompatActivity() {
         heroDeviceName.text = name
         guideStep3.text = getString(R.string.guide_step_3, name)
 
-        endpointText.text = CastBus.endpoint.ifEmpty { "-:-" }
-
+        val endpoint = CastBus.endpoint
         val session = CastBus.session
+        val noNetwork = session != null && endpoint.isEmpty()
+        styleEndpointBar(noNetwork)
+        endpointText.text = endpoint.ifEmpty { getString(R.string.endpoint_offline) }
+
         val state = session?.state
         val title = session?.currentTitle?.takeIf { it.isNotBlank() }
         val lastError = session?.lastError?.takeIf { it.isNotBlank() }
@@ -724,9 +817,17 @@ class MainActivity : AppCompatActivity() {
                 resumeProgressBar.visibility = if (live) View.GONE else View.VISIBLE
                 if (!live) resumeProgressBar.progress = OsdFormatter.progressPermille(pos, dur)
             }
+            noNetwork -> {
+                styleBadge("#CC451A03", "#F59E0B", "#FBBF24", "#FDE68A", getString(R.string.status_no_network))
+                styleStatusBox("no_net", "#59451A03", "#66F59E0B", "#FDE68A", showAlert = true, alertColorHex = "#FBBF24")
+                statusHeaderLabel.text = getString(R.string.label_no_network_title)
+                statusHeaderMeta.visibility = View.GONE
+                statusBodyText.text = getString(R.string.label_no_network_desc)
+                statusBodyText.setTextColor(Color.parseColor("#E6FDE68A"))
+            }
             lastError != null -> {
                 styleBadge("#737F1D1D", "#F87171", "#F87171", "#FECACA", getString(R.string.status_error))
-                styleStatusBox("error", "#73450A0A", "#66F87171", "#FECACA", showAlert = true)
+                styleStatusBox("error", "#73450A0A", "#66F87171", "#FECACA", showAlert = true, alertColorHex = "#F87171")
                 statusHeaderLabel.text = getString(R.string.error_playback_title, lastError)
                 statusHeaderMeta.visibility = View.GONE
                 statusBodyText.text = getString(errorDescriptionRes(lastError))
@@ -744,6 +845,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         resumePlayerCard.visibility = if (activePlayback) View.VISIBLE else View.GONE
+        scrollMoreHint.visibility = if (activePlayback) View.VISIBLE else View.GONE
         if (activePlayback && !wasResumeVisible) {
             resumePlayerCard.post { resumePlayerCard.requestFocus() }
         } else if (!activePlayback && wasResumeVisible) {
@@ -867,15 +969,40 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun styleEndpointBar(noNetwork: Boolean) {
+        val key = if (noNetwork) "offline" else "online"
+        if (renderedEndpointKey == key) return
+        renderedEndpointKey = key
+        if (noNetwork) {
+            endpointBar.background = roundedRect(
+                fillColor = Color.parseColor("#66451A03"),
+                strokeColor = Color.parseColor("#66F59E0B"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(12).toFloat(),
+            )
+            endpointText.setTextColor(Color.parseColor("#FDE68A"))
+        } else {
+            endpointBar.background = roundedRect(
+                fillColor = Color.parseColor("#BF020617"),
+                strokeColor = Color.parseColor("#1E293B"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(12).toFloat(),
+            )
+            endpointText.setTextColor(Color.parseColor("#E2E8F0"))
+        }
+    }
+
     private fun styleStatusBox(
         key: String,
         bgHex: String,
         borderHex: String,
         headerHex: String,
         showAlert: Boolean,
+        alertColorHex: String = "#F87171",
     ) {
-        if (renderedStatusBoxKey == key) return
-        renderedStatusBoxKey = key
+        val fullKey = "$key|$alertColorHex"
+        if (renderedStatusBoxKey == fullKey) return
+        renderedStatusBoxKey = fullKey
         statusBox.background = roundedRect(
             fillColor = Color.parseColor(bgHex),
             strokeColor = Color.parseColor(borderHex),
@@ -883,6 +1010,7 @@ class MainActivity : AppCompatActivity() {
             radiusPx = dp(12).toFloat(),
         )
         statusHeaderLabel.setTextColor(Color.parseColor(headerHex))
+        statusAlertIcon.setColorFilter(Color.parseColor(alertColorHex))
         statusAlertIcon.visibility = if (showAlert) View.VISIBLE else View.GONE
     }
 
@@ -897,7 +1025,11 @@ class MainActivity : AppCompatActivity() {
     private fun showRenameDialog() {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.78f)
+        }
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -924,17 +1056,30 @@ class MainActivity : AppCompatActivity() {
             topMargin = dp(4)
         })
 
-        // Quick D-pad Preset Chips
+        // Quick D-pad Preset Chips (2x2 grid so long English names never clip)
         card.addView(TextView(this).apply {
             text = getString(R.string.rename_presets_label)
-            setTextColor(Color.parseColor("#64748B"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.08f
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(16)
         })
 
+        // Single-focus input: neutral border when unfocused, electric cyan ONLY when focused
+        val inputNormalBg = roundedRect(
+            fillColor = Color.parseColor("#020617"),
+            strokeColor = Color.parseColor("#334155"),
+            strokeWidthPx = dp(1),
+            radiusPx = dp(10).toFloat(),
+        )
+        val inputFocusedBg = roundedRect(
+            fillColor = Color.parseColor("#020617"),
+            strokeColor = Color.parseColor("#38BDF8"),
+            strokeWidthPx = dp(2),
+            radiusPx = dp(10).toFloat(),
+        )
         val input = EditText(this).apply {
             setText(settings.friendlyName())
             setSelectAllOnFocus(true)
@@ -944,12 +1089,10 @@ class MainActivity : AppCompatActivity() {
             setHintTextColor(Color.parseColor("#64748B"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setPadding(dp(14), dp(11), dp(14), dp(11))
-            background = roundedRect(
-                fillColor = Color.parseColor("#020617"),
-                strokeColor = Color.parseColor("#38BDF8"),
-                strokeWidthPx = dp(2),
-                radiusPx = dp(10).toFloat(),
-            )
+            background = inputNormalBg
+            setOnFocusChangeListener { v, hasFocus ->
+                v.background = if (hasFocus) inputFocusedBg else inputNormalBg
+            }
         }
 
         val saveAction = {
@@ -981,40 +1124,52 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.preset_name_3),
             getString(R.string.preset_name_4),
         )
-        val presetRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val presetGrid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
         }
         var firstChip: View? = null
-        presets.forEachIndexed { idx, preset ->
-            val normalChip = roundedRect(Color.parseColor("#1E293B"), Color.parseColor("#334155"), dp(1), dp(999).toFloat())
-            val focusedChip = roundedRect(Color.parseColor("#2E38BDF8"), Color.parseColor("#38BDF8"), dp(2), dp(999).toFloat())
-            val chip = TextView(this).apply {
-                text = preset
-                setTextColor(Color.parseColor("#E2E8F0"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setPadding(dp(11), dp(7), dp(11), dp(7))
-                maxLines = 1
-                background = normalChip
-                isFocusable = true
-                isClickable = true
-                setOnFocusChangeListener { v, hasFocus ->
-                    v.background = if (hasFocus) focusedChip else normalChip
-                }
-                setOnClickListener {
-                    input.setText(preset)
-                    input.setSelection(preset.length)
-                    saveBtn.requestFocus()
-                }
+        presets.chunked(2).forEachIndexed { rowIdx, pair ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                clipChildren = false
+                clipToPadding = false
             }
-            if (idx == 0) firstChip = chip
-            presetRow.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                if (idx < presets.lastIndex) rightMargin = dp(8)
+            pair.forEachIndexed { colIdx, preset ->
+                val normalChip = roundedRect(Color.parseColor("#1E293B"), Color.parseColor("#334155"), dp(1), dp(10).toFloat())
+                val focusedChip = roundedRect(Color.parseColor("#2E38BDF8"), Color.parseColor("#38BDF8"), dp(2), dp(10).toFloat())
+                val chip = TextView(this).apply {
+                    text = preset
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    setPadding(dp(14), dp(9), dp(14), dp(9))
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    background = normalChip
+                    isFocusable = true
+                    isClickable = true
+                    setOnFocusChangeListener { v, hasFocus ->
+                        v.background = if (hasFocus) focusedChip else normalChip
+                        setTextColor(if (hasFocus) Color.WHITE else Color.parseColor("#E2E8F0"))
+                    }
+                    setOnClickListener {
+                        input.setText(preset)
+                        input.setSelection(preset.length)
+                        saveBtn.requestFocus()
+                    }
+                }
+                if (rowIdx == 0 && colIdx == 0) firstChip = chip
+                row.addView(chip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (colIdx == 0) rightMargin = dp(8)
+                })
+            }
+            presetGrid.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (rowIdx > 0) topMargin = dp(8)
             })
         }
-        card.addView(presetRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        card.addView(presetGrid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)
         })
 
@@ -1040,6 +1195,9 @@ class MainActivity : AppCompatActivity() {
             topMargin = dp(18)
         })
 
+        dialog.setOnDismissListener {
+            renameCard.post { renameCard.requestFocus() }
+        }
         dialog.setContentView(card, ViewGroup.LayoutParams(dp(560), ViewGroup.LayoutParams.WRAP_CONTENT))
         dialog.show()
         firstChip?.post { firstChip?.requestFocus() }
@@ -1212,7 +1370,11 @@ class MainActivity : AppCompatActivity() {
     private fun showUpdateDialog() {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.78f)
+        }
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1245,6 +1407,7 @@ class MainActivity : AppCompatActivity() {
             title = getString(R.string.update_toggle_title),
             subtitle = getString(R.string.update_toggle_desc),
             pillText = "",
+            scaleOnFocus = false,
             onClick = {
                 if (updateDownloading) return@makeActionCard
                 val enabling = !settings.updateCheckEnabled
@@ -1266,31 +1429,55 @@ class MainActivity : AppCompatActivity() {
             topMargin = dp(16)
         })
 
-        // Status + scrollable changelog box
+        // Status + D-pad focusable scrollable changelog box
+        val infoNormalBg = roundedRect(
+            fillColor = Color.parseColor("#BF020617"),
+            strokeColor = Color.parseColor("#1E293B"),
+            strokeWidthPx = dp(1),
+            radiusPx = dp(12).toFloat(),
+        )
+        val infoFocusedBg = roundedRect(
+            fillColor = Color.parseColor("#BF020617"),
+            strokeColor = Color.parseColor("#38BDF8"),
+            strokeWidthPx = dp(2),
+            radiusPx = dp(12).toFloat(),
+        )
         val infoBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedRect(
-                fillColor = Color.parseColor("#BF020617"),
-                strokeColor = Color.parseColor("#1E293B"),
-                strokeWidthPx = dp(1),
-                radiusPx = dp(12).toFloat(),
-            )
+            background = infoNormalBg
             setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        val statusHeaderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
         val statusText = TextView(this).apply {
             setTextColor(Color.parseColor("#E2E8F0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
-        infoBox.addView(statusText)
+        statusHeaderRow.addView(statusText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val scrollHintView = TextView(this).apply {
+            text = "↕ ${getString(R.string.update_scroll_hint)}"
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            visibility = View.GONE
+        }
+        statusHeaderRow.addView(scrollHintView)
+        infoBox.addView(statusHeaderRow)
 
         val changelogScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = true
+            isFocusable = false
             visibility = View.GONE
+            setOnFocusChangeListener { _, hasFocus ->
+                infoBox.background = if (hasFocus) infoFocusedBg else infoNormalBg
+                scrollHintView.setTextColor(Color.parseColor(if (hasFocus) "#38BDF8" else "#94A3B8"))
+            }
         }
         val changelogText = TextView(this).apply {
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setLineSpacing(dp(2).toFloat(), 1f)
         }
         changelogScroll.addView(changelogText)
@@ -1334,13 +1521,13 @@ class MainActivity : AppCompatActivity() {
                 availableUpdate?.let { startUpdateDownload(it, dialog) }
             },
         )
-        btnRow.addView(closeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            rightMargin = dp(10)
-        })
+        btnRow.addView(closeBtn)
         btnRow.addView(checkBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            rightMargin = dp(10)
+            leftMargin = dp(10)
         })
-        btnRow.addView(installBtn)
+        btnRow.addView(installBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = dp(10)
+        })
         card.addView(btnRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(18)
         })
@@ -1357,6 +1544,13 @@ class MainActivity : AppCompatActivity() {
                 neutralPillDrawable()
             }
 
+            if (!enabled) {
+                statusText.typeface = Typeface.DEFAULT
+                statusText.setTextColor(Color.parseColor("#94A3B8"))
+            } else {
+                statusText.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                statusText.setTextColor(Color.parseColor("#E2E8F0"))
+            }
             statusText.text = when {
                 !enabled -> getString(R.string.update_status_disabled)
                 updateModalMessage != null -> updateModalMessage
@@ -1366,11 +1560,18 @@ class MainActivity : AppCompatActivity() {
             }
 
             val notes = avail?.changelog?.takeIf { it.isNotBlank() }
-            if (enabled && notes != null) {
+            val showNotes = enabled && notes != null
+            if (showNotes) {
                 changelogText.text = notes
                 changelogScroll.visibility = View.VISIBLE
+                changelogScroll.isFocusable = true
+                scrollHintView.visibility = View.VISIBLE
             } else {
+                if (changelogScroll.hasFocus()) closeBtn.requestFocus()
+                changelogScroll.isFocusable = false
                 changelogScroll.visibility = View.GONE
+                scrollHintView.visibility = View.GONE
+                infoBox.background = infoNormalBg
             }
 
             if (updateDownloading || updateVerifying) {
@@ -1382,12 +1583,14 @@ class MainActivity : AppCompatActivity() {
             }
 
             val canCheck = enabled && !updateChecking && !updateDownloading
+            if (!canCheck && checkBtn.hasFocus()) closeBtn.requestFocus()
             checkBtn.visibility = if (enabled) View.VISIBLE else View.GONE
             checkBtn.isEnabled = canCheck
             checkBtn.isFocusable = canCheck
             checkBtn.alpha = if (canCheck) 1f else 0.45f
 
             val canInstall = enabled && avail != null && !updateDownloading
+            if (!canInstall && installBtn.hasFocus()) closeBtn.requestFocus()
             installBtn.visibility = if (enabled && avail != null) View.VISIBLE else View.GONE
             installBtn.isEnabled = canInstall
             installBtn.isFocusable = canInstall
@@ -1395,7 +1598,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         updateModalRefresh = refreshModal
-        dialog.setOnDismissListener { updateModalRefresh = null }
+        dialog.setOnDismissListener {
+            updateModalRefresh = null
+            updateCard.post { updateCard.requestFocus() }
+        }
         refreshModal()
 
         dialog.setContentView(card, ViewGroup.LayoutParams(dp(580), ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1435,6 +1641,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyTabularNums(view: TextView) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            view.fontFeatureSettings = "tnum"
+        }
+    }
+
     private fun dp(value: Int): Int =
         (resources.displayMetrics.density * value).toInt()
+
+    companion object {
+        private const val STATE_FOCUS_CARD = "focus_card"
+        private const val KEY_CARD_RESUME = "resume"
+        private const val KEY_CARD_RENAME = "rename"
+        private const val KEY_CARD_AUTOSTART = "autostart"
+        private const val KEY_CARD_SERVICE = "service"
+        private const val KEY_CARD_LANGUAGE = "language"
+        private const val KEY_CARD_UPDATES = "updates"
+    }
 }
