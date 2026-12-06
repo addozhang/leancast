@@ -19,8 +19,8 @@ android {
         applicationId = "app.solocraft.leancast"
         minSdk = 21
         targetSdk = 28
-        versionCode = ciVersionCode ?: 18
-        versionName = ciVersionName ?: "0.3.6"
+        versionCode = ciVersionCode ?: 19
+        versionName = ciVersionName ?: "0.3.7"
     }
 
     signingConfigs {

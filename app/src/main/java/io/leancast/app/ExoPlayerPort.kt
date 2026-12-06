@@ -5,6 +5,9 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -13,7 +16,11 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.leancast.domain.cast.CastSession
 import io.leancast.domain.cast.LoopbackUriRewriter
@@ -82,6 +89,7 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
     private fun prepareSourceOnMain(uri: String) {
         val p = obtain()
         val mime = MimeInference.guessMimeType(uri)
+        Log.i(TAG, "prepare gen=$boundPlayerGeneration mime=${mime ?: "auto"} uri=$uri")
         val item = MediaItem.Builder().setUri(uri).setMimeType(mime).build()
         // Route explicitly: DefaultMediaSourceFactory's inference misses
         // CN CDNs whose manifests hide "m3u8" mid-path (youku et al.).
@@ -91,7 +99,8 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
                     .Factory(dataSources()).createMediaSource(item)
             else ->
                 androidx.media3.exoplayer.source.ProgressiveMediaSource
-                    .Factory(dataSources()).createMediaSource(item)
+                    .Factory(FlvHeaderPatchingDataSource.Factory(dataSources()))
+                    .createMediaSource(item)
         }
         p.setMediaSource(source)
         p.setPlaybackSpeed(session?.playbackSpeed ?: 1.0f)
@@ -194,7 +203,14 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
     }
 
     private fun buildPlayer(): ExoPlayer {
-        return ExoPlayer.Builder(context)
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        return ExoPlayer.Builder(context, renderersFactory)
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ false)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSources()))
             .build()
             .also { p ->
@@ -253,22 +269,95 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
                         if (gen >= 0L) session?.onPlayerError(gen, classification.code)
                     }
 
-                    // Field diagnostics for "audio but no video" reports:
-                    // tells apart codec-unsupported (no selected video track)
-                    // from surface/renderer issues (track selected, no picture).
+                    // Field diagnostics for "audio but no video" / "video but no audio" reports:
+                    // tells apart codec-unsupported (no selected track) from surface/audio-sink issues.
                     override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                        tracks.groups
-                            .filter { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO }
-                            .forEach { group ->
-                                val selected = (0 until group.length)
-                                    .map { group.getTrackFormat(it) to group.isTrackSelected(it) }
-                                    .filter { it.second }
-                                    .joinToString { "${it.first.sampleMimeType ?: "?"} ${it.first.width}x${it.first.height}" }
-                                Log.i(
-                                    TAG,
-                                    "video track selected=[$selected] supported=${group.isSupported} size=${group.length}",
-                                )
+                        val videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+                        val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                        videoGroups.forEach { group ->
+                            val detail = (0 until group.length).joinToString { i ->
+                                val f = group.getTrackFormat(i)
+                                "${f.sampleMimeType ?: "?"}(${f.codecs ?: "-"}) ${f.width}x${f.height}" +
+                                    " sel=${group.isTrackSelected(i)} sup=${group.isTrackSupported(i)}"
                             }
+                            Log.i(TAG, "video tracks=[$detail] groupSupported=${group.isSupported}")
+                        }
+                        if (audioGroups.isEmpty() && videoGroups.isNotEmpty()) {
+                            Log.w(TAG, "audio tracks=[] (none discovered) uri=$lastUri")
+                        } else {
+                            audioGroups.forEach { group ->
+                                val detail = (0 until group.length).joinToString { i ->
+                                    val f = group.getTrackFormat(i)
+                                    "${f.sampleMimeType ?: "?"}(${f.codecs ?: "-"}) ${f.sampleRate}Hz ${f.channelCount}ch" +
+                                        " sel=${group.isTrackSelected(i)} sup=${group.isTrackSupported(i)}"
+                                }
+                                Log.i(TAG, "audio tracks=[$detail] groupSupported=${group.isSupported}")
+                            }
+                        }
+                    }
+                })
+                p.addAnalyticsListener(object : AnalyticsListener {
+                    override fun onAudioDecoderInitialized(
+                        eventTime: AnalyticsListener.EventTime,
+                        decoderName: String,
+                        initializedTimestampMs: Long,
+                        initializationDurationMs: Long,
+                    ) {
+                        Log.i(TAG, "audio decoder init name=$decoderName (${initializationDurationMs}ms)")
+                    }
+
+                    override fun onAudioInputFormatChanged(
+                        eventTime: AnalyticsListener.EventTime,
+                        format: Format,
+                        decoderReuseEvaluation: DecoderReuseEvaluation?,
+                    ) {
+                        Log.i(
+                            TAG,
+                            "audio input format=${format.sampleMimeType}(${format.codecs}) " +
+                                "${format.sampleRate}Hz ${format.channelCount}ch reuse=${decoderReuseEvaluation?.result}",
+                        )
+                    }
+
+                    override fun onAudioTrackInitialized(
+                        eventTime: AnalyticsListener.EventTime,
+                        audioTrackConfig: AudioSink.AudioTrackConfig,
+                    ) {
+                        Log.i(
+                            TAG,
+                            "audioTrack init enc=${audioTrackConfig.encoding} " +
+                                "rate=${audioTrackConfig.sampleRate} chCfg=${audioTrackConfig.channelConfig} " +
+                                "buf=${audioTrackConfig.bufferSize}",
+                        )
+                    }
+
+                    override fun onAudioTrackReleased(
+                        eventTime: AnalyticsListener.EventTime,
+                        audioTrackConfig: AudioSink.AudioTrackConfig,
+                    ) {
+                        Log.i(TAG, "audioTrack released rate=${audioTrackConfig.sampleRate}")
+                    }
+
+                    override fun onAudioCodecError(
+                        eventTime: AnalyticsListener.EventTime,
+                        audioCodecError: Exception,
+                    ) {
+                        Log.e(TAG, "audio codec error", audioCodecError)
+                    }
+
+                    override fun onAudioSinkError(
+                        eventTime: AnalyticsListener.EventTime,
+                        audioSinkError: Exception,
+                    ) {
+                        Log.e(TAG, "audio sink error", audioSinkError)
+                    }
+
+                    override fun onAudioUnderrun(
+                        eventTime: AnalyticsListener.EventTime,
+                        bufferSize: Int,
+                        bufferSizeMs: Long,
+                        elapsedSinceLastFeedMs: Long,
+                    ) {
+                        Log.w(TAG, "audio underrun buf=$bufferSize (${bufferSizeMs}ms) elapsed=${elapsedSinceLastFeedMs}ms")
                     }
                 })
             }
