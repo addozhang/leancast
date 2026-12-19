@@ -56,7 +56,7 @@ object SoapParser {
     /** Single-pass extraction of action, optional service URN, and arguments inside `Body`. */
     private fun parseBody(body: String): ParsedBody? {
         if (body.isBlank()) return null
-        val parser = newParser(body)
+        val parser = newParser(body.trimStart('\uFEFF', ' ', '\t', '\r', '\n'))
         var inBody = false
         var actionDepth = -1
         var action: String? = null
