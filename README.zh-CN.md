@@ -9,7 +9,7 @@
   <img src="docs/screenshots/player-osd-zh.png?v=3" width="49%" alt="LeanCast 播放 OSD" />
 </p>
 
-一个极简、无广告的 Android TV **DLNA/UPnP 投屏接收器**。在任意带投屏按钮的视频 App（B站、爱奇艺、腾讯视频、优酷、斗鱼、虎牙、夸克等）中点击 [TV]，选择本机即可全屏硬解播放——没有广告、无需账号、不连云端。
+一个极简、无广告的 Android TV **DLNA/UPnP 投屏接收器**。在任意带投屏按钮的视频 App（B站、爱奇艺、腾讯视频、优酷、斗鱼、虎牙、夸克、115网盘等）中点击 [TV]，选择本机即可全屏硬解播放——没有广告、无需账号、不连云端。
 
 ```
 手机 App --SSDP--> 发现设备    手机 App --SOAP SetAVTransportURI--> LeanCast

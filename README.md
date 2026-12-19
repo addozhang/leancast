@@ -10,7 +10,7 @@ English | [简体中文](README.zh-CN.md)
 </p>
 
 A minimal, ad-free **DLNA/UPnP cast receiver** for Android TV. Open any video app
-with a cast button (Bilibili, iQiyi, Tencent Video, Youku, Douyu, Huya, Quark, …), pick this
+with a cast button (Bilibili, iQiyi, Tencent Video, Youku, Douyu, Huya, Quark, 115 Cloud, …), pick this
 receiver, and the video plays fullscreen with hardware decoding — no ads, no
 accounts, no cloud.
 
