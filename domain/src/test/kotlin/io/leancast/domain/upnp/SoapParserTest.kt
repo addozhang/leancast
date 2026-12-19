@@ -119,9 +119,35 @@ class SoapParserTest {
     }
 
     @Test
+    fun `leading whitespace before xml declaration is tolerated`() {
+        val req = SoapParser.parse(
+            "\"urn:schemas-upnp-org:service:AVTransport:1#SetAVTransportURI\"",
+            "   \r\n\t$setUriBody",
+        )
+        assertEquals(UpnpService.AVT, req?.service)
+        assertEquals("SetAVTransportURI", req?.action)
+        assertEquals("http://example.com/v.m3u8", req?.args?.get("CurrentURI"))
+        assertEquals("DIDL", req?.args?.get("CurrentURIMetaData"))
+    }
+
+    @Test
+    fun `leading UTF-8 BOM and whitespace before xml declaration are tolerated`() {
+        val req = SoapParser.parse(
+            soapActionHeader = null,
+            body = "\uFEFF  ${playBody()}",
+        )
+        assertEquals(UpnpService.AVT, req?.service)
+        assertEquals("Play", req?.action)
+        assertEquals("0", req?.args?.get("InstanceID"))
+        assertEquals("1", req?.args?.get("Speed"))
+    }
+
+    @Test
     fun `malformed body returns null`() {
         assertNull(SoapParser.parse(null, "this is not xml"))
         assertNull(SoapParser.parse(null, ""))
+        assertNull(SoapParser.parse(null, "\uFEFF"))
+        assertNull(SoapParser.parse(null, "\uFEFF   "))
     }
 
     @Test
