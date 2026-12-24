@@ -68,6 +68,17 @@
     <string name="setting_language">Language</string>
     <string name="setting_language_desc">English · Press OK to switch to 简体中文</string>
     <string name="setting_language_pill">EN</string>
+    <string name="setting_more">More Settings</string>
+    <string name="setting_more_summary">%1$s · %2$s</string>
+    <string name="setting_more_lang_short">English</string>
+    <string name="setting_more_render_standard">Standard rendering</string>
+    <string name="setting_more_render_compat">Compat rendering (GPU)</string>
+    <string name="pill_settings">OPEN</string>
+    <string name="more_modal_title">More Settings</string>
+    <string name="more_modal_sub">Interface language and display compatibility options</string>
+    <string name="setting_compat_render">Compatibility Rendering</string>
+    <string name="setting_compat_render_off">Off by default · Enable if video is squished or scaled incorrectly (GPU)</string>
+    <string name="setting_compat_render_on">On (TextureView) · Bypasses TV video overlay scaling; higher GPU load</string>
     <string name="setting_updates">App Updates</string>
     <string name="setting_updates_off">Offline by default · Press OK to configure</string>
     <string name="setting_updates_on">Enabled · Checks on launch (v%1$s)</string>

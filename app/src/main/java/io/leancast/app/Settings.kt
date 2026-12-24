@@ -57,6 +57,16 @@ class Settings(private val appContext: Context) {
         get() = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, value).apply()
 
+    /**
+     * Compatibility rendering mode: uses TextureView (GPU composition) instead of
+     * SurfaceView (hardware video overlay) to work around TV firmware VPP scaling
+     * bugs (e.g., 4K-output / 1080p-UI Amlogic TVs). Defaults to false to keep
+     * zero-copy hardware overlay playback on normal devices.
+     */
+    var compatTextureView: Boolean
+        get() = prefs.getBoolean(KEY_COMPAT_TEXTURE_VIEW, false)
+        set(value) = prefs.edit().putBoolean(KEY_COMPAT_TEXTURE_VIEW, value).apply()
+
     /** Persisted UI language code: `"zh"` (Simplified Chinese, default) or `"en"` (English). */
     var language: String
         get() = prefs.getString(KEY_LANGUAGE, "zh") ?: "zh"
@@ -74,6 +84,7 @@ class Settings(private val appContext: Context) {
         private const val KEY_AUTOSTART = "autostart"
         private const val KEY_UPDATE_CHECK_ENABLED = "update_check_enabled"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+        private const val KEY_COMPAT_TEXTURE_VIEW = "compat_texture_view"
         private const val KEY_LANGUAGE = "language"
 
         /** Wraps [base] context with the user's selected locale (`zh` or `en`). */

@@ -297,6 +297,26 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
                     }
                 })
                 p.addAnalyticsListener(object : AnalyticsListener {
+                    override fun onVideoDecoderInitialized(
+                        eventTime: AnalyticsListener.EventTime,
+                        decoderName: String,
+                        initializedTimestampMs: Long,
+                        initializationDurationMs: Long,
+                    ) {
+                        Log.i(TAG, "video decoder init name=$decoderName (${initializationDurationMs}ms)")
+                    }
+
+                    override fun onVideoSizeChanged(
+                        eventTime: AnalyticsListener.EventTime,
+                        videoSize: androidx.media3.common.VideoSize,
+                    ) {
+                        Log.i(
+                            TAG,
+                            "video size=${videoSize.width}x${videoSize.height} " +
+                                "par=${videoSize.pixelWidthHeightRatio} rot=${videoSize.unappliedRotationDegrees}",
+                        )
+                    }
+
                     override fun onAudioDecoderInitialized(
                         eventTime: AnalyticsListener.EventTime,
                         decoderName: String,

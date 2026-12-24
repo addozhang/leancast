@@ -68,6 +68,17 @@
     <string name="setting_language">界面语言</string>
     <string name="setting_language_desc">当前简体中文 · 按确定键切换 English</string>
     <string name="setting_language_pill">中文</string>
+    <string name="setting_more">更多设置</string>
+    <string name="setting_more_summary">%1$s · %2$s</string>
+    <string name="setting_more_lang_short">简体中文</string>
+    <string name="setting_more_render_standard">标准渲染</string>
+    <string name="setting_more_render_compat">兼容渲染（GPU）</string>
+    <string name="pill_settings">设置</string>
+    <string name="more_modal_title">更多设置</string>
+    <string name="more_modal_sub">界面语言与老旧电视显示兼容选项</string>
+    <string name="setting_compat_render">兼容渲染模式</string>
+    <string name="setting_compat_render_off">默认关闭 · 若画面比例异常或被压扁可开启（GPU 合成）</string>
+    <string name="setting_compat_render_on">已开启（TextureView）· 绕过系统视频层缩放，略增 GPU 负载</string>
     <string name="setting_updates">版本更新</string>
     <string name="setting_updates_off">默认关闭联网检查 · 按确定键配置</string>
     <string name="setting_updates_on">已开启 · 打开主界面时检查（v%1$s）</string>

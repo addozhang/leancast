@@ -69,7 +69,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var renameCard: View
     private lateinit var autostartCard: View
     private lateinit var serviceCard: View
-    private lateinit var languageCard: View
+    private lateinit var moreSettingsCard: View
+    private lateinit var moreSettingsStatus: TextView
+    private lateinit var moreSettingsPill: TextView
     private lateinit var updateCard: View
     private lateinit var autostartStatus: TextView
     private lateinit var autostartPill: TextView
@@ -88,9 +90,11 @@ class MainActivity : AppCompatActivity() {
     private var renderedStatusBoxKey: String? = null
     private var renderedAutostart: Boolean? = null
     private var renderedServiceRunning: Boolean? = null
+    private var renderedMoreSettingsKey: String? = null
     private var renderedUpdateKey: String? = null
     private var wasResumeVisible: Boolean = false
     private var pendingFocusCardKey: String? = null
+    private var pendingReopenMoreSettings: Boolean = false
 
     private val updateExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "leancast-updater").apply { isDaemon = true }
@@ -119,6 +123,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
         pendingFocusCardKey = savedInstanceState?.getString(STATE_FOCUS_CARD)
+        pendingReopenMoreSettings = savedInstanceState?.getBoolean(STATE_REOPEN_MORE_SETTINGS, false) ?: false
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -154,6 +159,7 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         val focusKey = pendingFocusCardKey ?: currentFocusedCardKey()
         if (focusKey != null) outState.putString(STATE_FOCUS_CARD, focusKey)
+        outState.putBoolean(STATE_REOPEN_MORE_SETTINGS, pendingReopenMoreSettings)
     }
 
     override fun onResume() {
@@ -169,6 +175,10 @@ class MainActivity : AppCompatActivity() {
             else -> renameCard
         }
         target.post { target.requestFocus() }
+        if (pendingReopenMoreSettings) {
+            pendingReopenMoreSettings = false
+            moreSettingsCard.post { showMoreSettingsDialog() }
+        }
         poll.postDelayed(pollTask, 1000)
         maybeAutoCheckUpdate()
     }
@@ -178,7 +188,7 @@ class MainActivity : AppCompatActivity() {
         ::renameCard.isInitialized && renameCard.hasFocus() -> KEY_CARD_RENAME
         ::autostartCard.isInitialized && autostartCard.hasFocus() -> KEY_CARD_AUTOSTART
         ::serviceCard.isInitialized && serviceCard.hasFocus() -> KEY_CARD_SERVICE
-        ::languageCard.isInitialized && languageCard.hasFocus() -> KEY_CARD_LANGUAGE
+        ::moreSettingsCard.isInitialized && moreSettingsCard.hasFocus() -> KEY_CARD_MORE_SETTINGS
         ::updateCard.isInitialized && updateCard.hasFocus() -> KEY_CARD_UPDATES
         else -> null
     }
@@ -188,7 +198,7 @@ class MainActivity : AppCompatActivity() {
         KEY_CARD_RENAME -> renameCard
         KEY_CARD_AUTOSTART -> autostartCard
         KEY_CARD_SERVICE -> serviceCard
-        KEY_CARD_LANGUAGE -> languageCard
+        KEY_CARD_MORE_SETTINGS -> moreSettingsCard
         KEY_CARD_UPDATES -> updateCard
         else -> null
     }
@@ -595,19 +605,17 @@ class MainActivity : AppCompatActivity() {
             bottomMargin = dp(12)
         })
 
-        // Card 4: Language Switch (calm neutral pill; preserves focus across recreate)
-        val langRefs = makeActionCard(
-            title = getString(R.string.setting_language),
-            subtitle = getString(R.string.setting_language_desc),
-            pillText = getString(R.string.setting_language_pill),
-            onClick = {
-                pendingFocusCardKey = KEY_CARD_LANGUAGE
-                settings.toggleLanguage()
-                recreate()
-            },
+        // Card 4: More Settings modal (language + display compatibility toggles)
+        val moreRefs = makeActionCard(
+            title = getString(R.string.setting_more),
+            subtitle = "",
+            pillText = getString(R.string.pill_settings),
+            onClick = { showMoreSettingsDialog() },
         )
-        languageCard = langRefs.card
-        col.addView(languageCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        moreSettingsCard = moreRefs.card
+        moreSettingsStatus = moreRefs.subtitle
+        moreSettingsPill = moreRefs.pill
+        col.addView(moreSettingsCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(12)
         })
 
@@ -883,6 +891,24 @@ class MainActivity : AppCompatActivity() {
             } else {
                 roundedRect(Color.parseColor("#B37F1D1D"), Color.parseColor("#99B91C1C"), dp(1), dp(999).toFloat())
             }
+        }
+
+        // More Settings card summary
+        val compatRender = settings.compatTextureView
+        val moreSettingsKey = "${settings.language}|$compatRender"
+        if (renderedMoreSettingsKey != moreSettingsKey) {
+            renderedMoreSettingsKey = moreSettingsKey
+            val renderLabel = getString(
+                if (compatRender) R.string.setting_more_render_compat else R.string.setting_more_render_standard,
+            )
+            moreSettingsStatus.text = getString(
+                R.string.setting_more_summary,
+                getString(R.string.setting_more_lang_short),
+                renderLabel,
+            )
+            moreSettingsPill.text = getString(R.string.pill_settings)
+            moreSettingsPill.setTextColor(Color.parseColor("#CBD5E1"))
+            moreSettingsPill.background = neutralPillDrawable()
         }
 
         // Opt-in Updates card & hero version badge
@@ -1610,6 +1636,114 @@ class MainActivity : AppCompatActivity() {
         initialFocus.post { initialFocus.requestFocus() }
     }
 
+    /** Dark TV-styled modal grouping low-frequency language and display compatibility options. */
+    private fun showMoreSettingsDialog() {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.78f)
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedRect(
+                fillColor = Color.parseColor("#0F172A"),
+                strokeColor = Color.parseColor("#334155"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(18).toFloat(),
+            )
+            setPadding(dp(26), dp(22), dp(26), dp(22))
+        }
+
+        card.addView(TextView(this).apply {
+            text = getString(R.string.more_modal_title)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        })
+        card.addView(TextView(this).apply {
+            text = getString(R.string.more_modal_sub)
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(4)
+        })
+
+        val langRefs = makeActionCard(
+            title = getString(R.string.setting_language),
+            subtitle = getString(R.string.setting_language_desc),
+            pillText = getString(R.string.setting_language_pill),
+            scaleOnFocus = false,
+            onClick = {
+                pendingFocusCardKey = KEY_CARD_MORE_SETTINGS
+                pendingReopenMoreSettings = true
+                settings.toggleLanguage()
+                dialog.dismiss()
+                recreate()
+            },
+        )
+        card.addView(langRefs.card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(16)
+        })
+
+        lateinit var refreshModal: () -> Unit
+        val compatRefs = makeActionCard(
+            title = getString(R.string.setting_compat_render),
+            subtitle = "",
+            pillText = "",
+            scaleOnFocus = false,
+            onClick = {
+                settings.compatTextureView = !settings.compatTextureView
+                renderStatus()
+                refreshModal()
+            },
+        )
+        card.addView(compatRefs.card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(12)
+        })
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        val closeBtn = makeModalButton(
+            label = getString(R.string.btn_close),
+            primary = false,
+            onClick = { dialog.dismiss() },
+        )
+        btnRow.addView(closeBtn)
+        card.addView(btnRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(18)
+        })
+
+        refreshModal = {
+            val enabled = settings.compatTextureView
+            compatRefs.subtitle.text = getString(
+                if (enabled) R.string.setting_compat_render_on else R.string.setting_compat_render_off,
+            )
+            compatRefs.pill.text = if (enabled) getString(R.string.pill_on) else getString(R.string.pill_off)
+            compatRefs.pill.setTextColor(if (enabled) Color.parseColor("#052E16") else Color.parseColor("#94A3B8"))
+            compatRefs.pill.background = if (enabled) {
+                roundedRect(Color.parseColor("#E634D399"), 0, 0, dp(999).toFloat())
+            } else {
+                neutralPillDrawable()
+            }
+        }
+
+        dialog.setOnDismissListener {
+            if (!pendingReopenMoreSettings) {
+                moreSettingsCard.post { moreSettingsCard.requestFocus() }
+            }
+        }
+        refreshModal()
+
+        dialog.setContentView(card, ViewGroup.LayoutParams(dp(580), ViewGroup.LayoutParams.WRAP_CONTENT))
+        dialog.show()
+        langRefs.card.post { langRefs.card.requestFocus() }
+    }
+
     private fun appVersionName(): String = runCatching {
         @Suppress("DEPRECATION")
         packageManager.getPackageInfo(packageName, 0).versionName ?: ""
@@ -1652,11 +1786,12 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val STATE_FOCUS_CARD = "focus_card"
+        private const val STATE_REOPEN_MORE_SETTINGS = "reopen_more_settings"
         private const val KEY_CARD_RESUME = "resume"
         private const val KEY_CARD_RENAME = "rename"
         private const val KEY_CARD_AUTOSTART = "autostart"
         private const val KEY_CARD_SERVICE = "service"
-        private const val KEY_CARD_LANGUAGE = "language"
+        private const val KEY_CARD_MORE_SETTINGS = "more_settings"
         private const val KEY_CARD_UPDATES = "updates"
     }
 }

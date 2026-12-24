@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.TextUtils
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -47,7 +48,9 @@ import java.util.Locale
  */
 class PlayerActivity : AppCompatActivity() {
 
+    private lateinit var rootLayout: FrameLayout
     private lateinit var playerView: PlayerView
+    private var usingTextureView: Boolean = false
     private lateinit var topBar: LinearLayout
     private lateinit var topLiveBadge: LinearLayout
     private lateinit var topTitleView: TextView
@@ -231,27 +234,20 @@ class PlayerActivity : AppCompatActivity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val root = FrameLayout(this).apply {
+        rootLayout = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
         }
 
-        playerView = PlayerView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            )
-            // Disable Media3's touch-centric controller; we render a dedicated TV OSD.
-            useController = false
-            isFocusable = false
-        }
-        root.addView(playerView)
+        usingTextureView = Settings(this).compatTextureView
+        playerView = createPlayerView(usingTextureView)
+        rootLayout.addView(playerView)
 
         topBar = buildTopBar()
         centerPill = buildCenterPill()
         volumeHud = buildVolumeHud()
         bottomBar = buildBottomBar()
 
-        root.addView(
+        rootLayout.addView(
             topBar,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -259,7 +255,7 @@ class PlayerActivity : AppCompatActivity() {
                 Gravity.TOP,
             ),
         )
-        root.addView(
+        rootLayout.addView(
             centerPill,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -267,7 +263,7 @@ class PlayerActivity : AppCompatActivity() {
                 Gravity.CENTER,
             ),
         )
-        root.addView(
+        rootLayout.addView(
             volumeHud,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -277,7 +273,7 @@ class PlayerActivity : AppCompatActivity() {
                 rightMargin = dp(40)
             },
         )
-        root.addView(
+        rootLayout.addView(
             bottomBar,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -286,7 +282,7 @@ class PlayerActivity : AppCompatActivity() {
             ),
         )
 
-        setContentView(root)
+        setContentView(rootLayout)
         CastBus.session?.addListener(sessionListener)
         CastBus.session?.addAudioListener(audioListener)
     }
@@ -301,9 +297,40 @@ class PlayerActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         CastBus.playerVisible = true
+        swapPlayerViewIfNeeded()
         attachPlayerIfMissing()
         applyTransportState(CastBus.session?.state, fromLiveTransition = false)
         ui.post(tickProgress)
+    }
+
+    private fun createPlayerView(useTexture: Boolean): PlayerView {
+        val view = if (useTexture) {
+            layoutInflater.inflate(R.layout.player_view_texture, rootLayout, false) as PlayerView
+        } else {
+            PlayerView(this)
+        }
+        Log.i(TAG, "player surface=${if (useTexture) "texture_view" else "surface_view"}")
+        return view.apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            // Disable Media3's touch-centric controller; we render a dedicated TV OSD.
+            useController = false
+            isFocusable = false
+        }
+    }
+
+    private fun swapPlayerViewIfNeeded() {
+        val wantTexture = Settings(this).compatTextureView
+        if (wantTexture != usingTextureView) {
+            playerView.player = null
+            rootLayout.removeView(playerView)
+            usingTextureView = wantTexture
+            playerView = createPlayerView(wantTexture)
+            // Keep video surface at index 0 behind all OSD overlays.
+            rootLayout.addView(playerView, 0)
+        }
     }
 
     /**
@@ -1113,6 +1140,7 @@ class PlayerActivity : AppCompatActivity() {
         (resources.displayMetrics.density * value).toInt()
 
     companion object {
+        private const val TAG = "LeanCastPlayer"
         private const val BAR_TIMEOUT_MS = 3_000L
         private const val PILL_TIMEOUT_MS = 1_300L
         private const val SEEK_PILL_TIMEOUT_MS = 1_500L
