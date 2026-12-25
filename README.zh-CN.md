@@ -51,6 +51,7 @@ LeanCast 是**无原生库**的纯 Kotlin APK，`minSdk 21`（Android 5.0，2014
 | Sony KD-55X9000H | Android TV；固件未提供 | 未提供 | 0.2.5 / 0.2.6；倍速分支 `11ff197` | 报告使用爱奇艺 / 优酷投屏；倍速测试版反馈正常 | [Issue #1](https://github.com/addozhang/leancast/issues/1)、[@LabiKyo](https://github.com/LabiKyo) |
 | FFALCON（雷鸟）鹏6SE | 国产安卓电视系统；固件未提供 | 9 或 11（未精确确认） | 0.3.4 | 优酷、哔哩哔哩及手机本地代理类 App 投屏正常 | [Issue #5](https://github.com/addozhang/leancast/issues/5)、[@domicircle](https://github.com/domicircle) |
 | E900V22C（外贸盒子） | Android TV；固件未提供 | 9 | 0.3.3 / 0.3.5 | 虎牙直播（0.3.3）、斗鱼直播（0.3.5）投屏正常 | [Issue #6](https://github.com/addozhang/leancast/issues/6)、[@323jianke](https://github.com/323jianke) |
+| Haier（海尔）METRO_T962（Amlogic T962） | 国产安卓电视系统；固件未提供 | 5.1.1 | 0.3.9-beta.1 | 开启「兼容渲染模式（TextureView）」后 1440×1080 4:3 H.264 投屏比例与流畅度正常 | [Issue #9](https://github.com/addozhang/leancast/issues/9)、[@MichaelLv0121](https://github.com/MichaelLv0121) |
 
 **你的电视、盒子或投影也能用？** 欢迎[提交设备兼容性报告](https://github.com/addozhang/leancast/issues/new?template=device-compatibility.yml)，帮助更多用户选择设备！中英双语表单提供主流品牌与系统选项，固件 / Android 版本不知道可留空，失败结果也欢迎反馈。使用外置盒子时，请填写实际运行 LeanCast 的盒子信息。审核后我们会将实测信息及贡献者链接加入名录。
 
