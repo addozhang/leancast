@@ -55,18 +55,26 @@ jobs:
           APK_FILE="LeanCast-${VERSION_NAME}.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK_FILE"
           APK_SHA256="$(sha256sum "$APK_FILE" | awk '{print $1}')"
-          PREV_TAG="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
-          if [[ -n "$PREV_TAG" ]]; then
-            CHANGELOG="$(git log "${PREV_TAG}..HEAD" --pretty=format:'- %s' --no-merges)"
+          if [[ "$IS_PRERELEASE" == "false" ]]; then
+            PREV_TAG="$(git tag --merged HEAD^ --sort=-v:refname 'v*' | grep -v '-' | head -n 1 || true)"
           else
+            PREV_TAG="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
+          fi
+          if [[ -n "$PREV_TAG" ]]; then
+            CHANGELOG="$(git log "${PREV_TAG}..HEAD" --pretty=format:'- %s' --no-merges | grep -vE '^- chore\(release\): bump version to ' || true)"
+          else
+            CHANGELOG=""
+          fi
+          if [[ -z "$CHANGELOG" ]]; then
             CHANGELOG="Release v${VERSION_NAME}"
           fi
-          export APK_FILE APK_SHA256 CHANGELOG
+          export APK_FILE APK_SHA256 CHANGELOG PREV_TAG
           python3 - <<'PY'
           import json, os
+          changelog = os.environ.get("CHANGELOG", "").strip() or f"Release v{os.environ['VERSION_NAME']}"
           manifest = {
               "version": os.environ["VERSION_NAME"],
-              "changelog": os.environ.get("CHANGELOG", "").strip() or f"Release v{os.environ['VERSION_NAME']}",
+              "changelog": changelog,
               "assets": {
                   "android-universal": {
                       "file": os.environ["APK_FILE"],
@@ -77,14 +85,24 @@ jobs:
           with open("latest.json", "w", encoding="utf-8") as f:
               json.dump(manifest, f, ensure_ascii=False, indent=2)
               f.write("\n")
+          notes = ["## What's Changed", "", changelog]
+          prev_tag = os.environ.get("PREV_TAG", "").strip()
+          repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+          ref = os.environ.get("GITHUB_REF_NAME", "").strip()
+          if prev_tag and repo and ref:
+              notes.extend(["", f"**Full Changelog**: https://github.com/{repo}/compare/{prev_tag}...{ref}"])
+          with open("RELEASE_NOTES.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(notes) + "\n")
           PY
-          ls -lh "$APK_FILE" latest.json
+          ls -lh "$APK_FILE" latest.json RELEASE_NOTES.md
           cat latest.json
+          echo "---RELEASE_NOTES.md---"
+          cat RELEASE_NOTES.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: RELEASE_NOTES.md
           prerelease: ${{ env.IS_PRERELEASE == 'true' }}
           files: |
             LeanCast-*.apk
